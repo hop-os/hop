@@ -41,7 +41,6 @@ extern crate alloc;
 pub mod admin;
 mod error;
 pub mod http;
-mod json;
 pub mod metrics;
 pub mod proxy;
 pub mod route;

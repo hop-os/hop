@@ -470,7 +470,7 @@ async fn watch(
                 if !full(agent, &mut w).await {
                     pending.retry(clock::now_ns(), RETRY);
                 }
-            } else if let Some((job, is_full)) = w.classify(&e.data)
+            } else if let Some((job, is_full)) = w.classify(&e)
                 && let Err(err) = pending.push(&job, is_full, clock::now_ns())
             {
                 log!("hoplb: pending: {err}");

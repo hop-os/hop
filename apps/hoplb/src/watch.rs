@@ -23,15 +23,13 @@
 //!   werd tot een herstart genegeerd); een taak-gebeurtenis (`{"job":..}`)
 //!   alleen die job, en niets voor een bekende irrelevante job.
 
-use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use hoplib::{AgentInfo, AgentTasks, Job, JobStatus, Task, TaskState};
+use hoplib::{AgentInfo, AgentTasks, Event, Job, JobStatus, Task, TaskState};
 
 use crate::error::{Error, Result, try_push, try_string};
-use crate::json;
 use crate::route::{Backend, Route, RouteTable};
 
 /// De tag met het patroon van een job.
@@ -51,19 +49,17 @@ pub const RETRY: Duration = Duration::from_secs(5);
 
 /// Wat een gebeurtenis betekent (Go: `classifyEvent`).
 ///
-/// `line` is een `data:`-regel of alleen de data. Het antwoord is de job en
-/// of de hele lijst opnieuw moet; `None` is negeren (een ping, onzin, een
-/// taak van een bekende irrelevante job).
-pub fn classify_event<'a>(
-    line: &'a str,
+/// Het antwoord is de job en of de hele lijst opnieuw moet; `None` is negeren
+/// (een ping, onzin, een taak van een bekende irrelevante job).
+pub fn classify_event(
+    event: &Event,
     is_relevant: impl Fn(&str) -> bool,
     is_known: impl Fn(&str) -> bool,
-) -> Option<(Cow<'a, str>, bool)> {
-    let data = line.strip_prefix("data:").unwrap_or(line).trim();
-    if let Some(name) = json::string_field(data, "name").filter(|n| !n.is_empty()) {
-        return Some((name, true));
+) -> Option<(String, bool)> {
+    let job = event.job()?;
+    if event.kind == "job" {
+        return Some((job, true));
     }
-    let job = json::string_field(data, "job").filter(|j| !j.is_empty())?;
     let known = is_known(&job);
     if known && !is_relevant(&job) {
         return None;
@@ -126,8 +122,8 @@ impl Watcher {
     }
 
     /// Wat een gebeurtenis betekent, gezien wat deze cache weet.
-    pub fn classify<'a>(&self, line: &'a str) -> Option<(Cow<'a, str>, bool)> {
-        classify_event(line, |j| self.is_relevant(j), |j| self.is_known(j))
+    pub fn classify(&self, event: &Event) -> Option<(String, bool)> {
+        classify_event(event, |j| self.is_relevant(j), |j| self.is_known(j))
     }
 
     /// Geeft deze job routes?

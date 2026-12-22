@@ -81,7 +81,7 @@ fn run(agent: &Agent, mut w: Watcher, from: &Receiver<Event>, owner: &SyncSender
                 }
             }
             Ok(e) => {
-                if let Some((job, is_full)) = w.classify(&e.data)
+                if let Some((job, is_full)) = w.classify(&e)
                     && let Err(err) = pending.push(&job, is_full, now())
                 {
                     log!("pending: {err}");

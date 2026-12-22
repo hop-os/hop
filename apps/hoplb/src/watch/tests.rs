@@ -13,54 +13,71 @@ use hoplib::Map;
 fn test_classify_event() {
     let relevant = ["api"];
     let known = ["api", "batch"];
-    let cases: &[(&str, &str, &str, bool)] = &[
+    let cases: &[(&str, &str, &str, &str, bool)] = &[
         (
             "job event on relevant job",
-            r#"data: {"name":"api"}"#,
+            "job",
+            r#"{"name":"api"}"#,
             "api",
             true,
         ),
         (
             "job event on known irrelevant job (tags may have changed)",
-            r#"data: {"name":"batch"}"#,
+            "job",
+            r#"{"name":"batch"}"#,
             "batch",
             true,
         ),
         (
             "job event on unknown job",
-            r#"data: {"name":"new"}"#,
+            "job",
+            r#"{"name":"new"}"#,
             "new",
             true,
         ),
         (
             "task event on relevant job",
-            r#"data: {"job":"api","event":"started"}"#,
+            "task",
+            r#"{"job":"api","event":"started"}"#,
             "api",
             false,
         ),
         (
             "task event on known irrelevant job",
-            r#"data: {"job":"batch","event":"crash"}"#,
+            "task",
+            r#"{"job":"batch","event":"crash"}"#,
             "",
             false,
         ),
         (
             "task event on unknown job",
-            r#"data: {"job":"new","event":"started"}"#,
+            "task",
+            r#"{"job":"new","event":"started"}"#,
             "new",
             true,
         ),
-        ("ping", "data: {}", "", false),
-        ("garbage", "data: not json", "", false),
+        ("ping", "ping", "{}", "", false),
+        ("garbage", "task", "not json", "", false),
     ];
-    for (name, line, want_job, want_full) in cases {
-        let got = classify_event(line, |j| relevant.contains(&j), |j| known.contains(&j));
-        let (job, full) = got.map_or((String::new(), false), |(j, f)| (j.into_owned(), f));
+    for (name, kind, data, want_job, want_full) in cases {
+        let got = classify_event(
+            &event(kind, data),
+            |j| relevant.contains(&j),
+            |j| known.contains(&j),
+        );
+        let (job, full) = got.map_or((String::new(), false), |(j, f)| (j, f));
         assert_eq!(
             (job.as_str(), full),
             (*want_job, *want_full),
-            "{name}: classifyEvent({line:?})"
+            "{name}: classifyEvent({kind} {data})"
         );
+    }
+}
+
+fn event(kind: &str, data: &str) -> Event {
+    Event {
+        kind: kind.to_string(),
+        data: data.to_string(),
     }
 }
 
@@ -338,13 +355,14 @@ fn benchmark_build_routes() {
 #[test]
 fn benchmark_parse_job_from_data() {
     let lines = [
-        r#"data: {"name":"my-api","type":"task_started","task_id":"abc123"}"#,
-        r#"data: {"name":"nginx-proxy","type":"task_stopped"}"#,
-        r#"data: {"name":"redis-cache","type":"state_changed","state":"running"}"#,
-        r#"data: {"name":"worker-pool-long-name","type":"task_failed","error":"exit 1"}"#,
-    ];
+        r#"{"name":"my-api","type":"task_started","task_id":"abc123"}"#,
+        r#"{"name":"nginx-proxy","type":"task_stopped"}"#,
+        r#"{"name":"redis-cache","type":"state_changed","state":"running"}"#,
+        r#"{"name":"worker-pool-long-name","type":"task_failed","error":"exit 1"}"#,
+    ]
+    .map(|d| event("job", d));
     let ns = bench("ParseJobFromData", 1_000_000, |i| {
-        let got = classify_event(lines[i % 4], |_| true, |_| true);
+        let got = classify_event(&lines[i % 4], |_| true, |_| true);
         assert!(got.is_some_and(|(j, _)| !j.is_empty()));
     });
     // Go (hoplib.ParseJobFromSSE): 359 ns/op, 7 allocs.
