@@ -12,46 +12,34 @@
 //! verbinding met de kern (`&mut S`) zit IN die future en komt met het
 //! antwoord terug. Eén eigenaar, geen slot.
 //!
-//! Het transport ([`Transport`]) is één verzoek over een verse verbinding
-//! van de webdialer van een [`Client`] (opzoeken, TCP, en TLS met
-//! `leantls::MOZILLA_ROOTS` als het endpoint `https` is), en het antwoord
-//! houdt zijn body op die verbinding. Een `http`-endpoint mag (de nep-S3 van
-//! de QEMU-toets heeft geen certificaat), luid bij de start: getekend, maar
-//! onderweg leesbaar.
-//!
-//! Waarom niet `leans3http::Http` zoals de lease ([`crate::s3`]): die leest
-//! elke antwoordbody eerst helemaal in het geheugen (tot `Limits::body`,
-//! 32 MiB) voordat leans3 hem ziet. Een pull van een app-object is precies
-//! de stroom die dat niet mag: een object groter dan de grens faalt dan, en
-//! een kleiner zet zijn hele maat in de heap van Hop in plaats van één hap
-//! van [`super::CHUNK`]. Tot leans3http een antwoord met de body op de
-//! verbinding kan geven, blijft dit transport; het draagt ook push, list en
-//! delete, zodat één bucket één transport en één beleid heeft.
+//! Het transport is dat van de lease ([`Client::s3`]: `leans3http` over de
+//! webdialer), per opdracht vers: de body blijft op de verbinding, en elk
+//! stuk heeft [`STALL`] als termijn, dus een groot object mag zo lang duren
+//! als het vordert. Een `http`-endpoint mag (de nep-S3 van de QEMU-toets
+//! heeft geen certificaat), luid bij de start: getekend, maar onderweg
+//! leesbaar.
 
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::future::Future;
-use core::pin::{Pin, pin};
+use core::pin::Pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
 
-use leanhttp::Target;
-use leanhttps::Link;
 use leans3::{DeleteOptions, IoError, PutOptions};
 use runner::{StoreTask, SysError, SystemApi};
 
 use crate::client::Client;
 use crate::fetch::{Connect, Resolve};
+use crate::s3::{ExecClock, say};
 
 use super::{Bucket, CHUNK};
 
-/// Hoe lang de kop van een antwoord mag uitblijven: een bucket die niet
-/// antwoordt, houdt de app niet een kwartier vast (Go: de per-op-timeout
-/// van `store.go` was 10 minuten voor een transfer; hier is dat de termijn
-/// van de kern op de hele call, en dit de termijn op het zwijgen).
-const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
+/// Hoe lang een bucket mag zwijgen: tot de verbinding er is, tussen twee
+/// stukken body, en tot de kop van het antwoord.
+const STALL: Duration = Duration::from_secs(30);
 
 /// De instellingen van de bucket (de `HOPOS_S3_*` van de env).
 #[derive(Clone, Debug)]
@@ -118,27 +106,6 @@ impl<C: Connect, R: Resolve> S3Bucket<C, R> {
     }
 }
 
-/// Doet `$body` met een transport `t` over de client van de bucket, en
-/// geeft de uitkomst met de reden van een mislukte dial.
-macro_rules! with_transport {
-    ($self:ident, $t:ident, $body:expr) => {{
-        let mut $t = Transport {
-            http: &mut $self.http,
-            why: None,
-        };
-        let r = $body;
-        (r, $t.why.take())
-    }};
-}
-
-/// De tekst van een leans3-fout, met de reden van de dial erbij.
-fn say(e: &leans3::Error, why: Option<String>) -> String {
-    match why {
-        Some(w) => format!("{e} ({w})"),
-        None => format!("{e}"),
-    }
-}
-
 impl<C: Connect, R: Resolve> Bucket for S3Bucket<C, R> {
     async fn pull<S: SystemApi>(
         &mut self,
@@ -146,9 +113,10 @@ impl<C: Connect, R: Resolve> Bucket for S3Bucket<C, R> {
         sys: &mut S,
         task: &StoreTask,
     ) -> Result<Option<u64>, String> {
-        let client = self.client.clone();
         let mut sink = KernSink::new(sys, task)?;
-        let (got, why) = with_transport!(self, t, client.get_to(&mut t, key, &mut sink).await);
+        let mut t = self.http.s3(ExecClock, STALL);
+        let got = self.client.get_to(&mut t, key, &mut sink).await;
+        drop(t);
         let n = match got {
             Ok((n, _)) => n,
             // Niets geschreven: het lokale bestand is onaangeraakt (Go).
@@ -158,7 +126,7 @@ impl<C: Connect, R: Resolve> Bucket for S3Bucket<C, R> {
                     .why()
                     .unwrap_or_else(|| String::from("kernel write failed")));
             }
-            Err(e) => return Err(say(&e, why)),
+            Err(e) => return Err(say(&mut self.http, &e)),
         };
         // De staart, en bij een leeg object de vervanging zelf: een schrijf
         // van nul bytes op offset 0 kort het bestand in (en maakt het aan).
@@ -174,181 +142,41 @@ impl<C: Connect, R: Resolve> Bucket for S3Bucket<C, R> {
         size: u64,
         sha256: &str,
     ) -> Result<(), String> {
-        let client = self.client.clone();
         let mut source = KernSource::new(sys, task, size)?;
-        let (got, why) = with_transport!(
-            self,
-            t,
-            client
-                .put_from(
-                    &mut t,
-                    key,
-                    &mut source,
-                    size,
-                    sha256,
-                    &PutOptions::default()
-                )
-                .await
-        );
+        let mut t = self.http.s3(ExecClock, STALL);
+        let opt = PutOptions::default();
+        let got = self
+            .client
+            .put_from(&mut t, key, &mut source, size, sha256, &opt)
+            .await;
+        drop(t);
         match got {
             Ok(_) => Ok(()),
             Err(e) => Err(match source.why() {
                 Some(w) => format!("{e} ({w})"),
-                None => say(&e, why),
+                None => say(&mut self.http, &e),
             }),
         }
     }
 
     async fn list(&mut self, prefix: &str, max: usize) -> Result<(Vec<String>, bool), String> {
-        let client = self.client.clone();
-        let (got, why) = with_transport!(self, t, client.list(&mut t, prefix, max).await);
-        got.map_err(|e| say(&e, why))
+        let mut t = self.http.s3(ExecClock, STALL);
+        let got = self.client.list(&mut t, prefix, max).await;
+        drop(t);
+        got.map_err(|e| say(&mut self.http, &e))
     }
 
     async fn delete(&mut self, key: &str) -> Result<(), String> {
-        let client = self.client.clone();
-        let (got, why) = with_transport!(
-            self,
-            t,
-            client.delete(&mut t, key, &DeleteOptions::default()).await
-        );
+        let mut t = self.http.s3(ExecClock, STALL);
+        let got = self
+            .client
+            .delete(&mut t, key, &DeleteOptions::default())
+            .await;
+        drop(t);
         match got {
             Ok(()) | Err(leans3::Error::NotFound) => Ok(()),
-            Err(e) => Err(say(&e, why)),
+            Err(e) => Err(say(&mut self.http, &e)),
         }
-    }
-}
-
-/// `leans3::Transport` over één verse verbinding per verzoek, met de body op de verbinding.
-pub struct Transport<'a, C, R> {
-    http: &'a mut Client<C, R>,
-    /// Waarom de laatste dial faalde (leans3 kent alleen een vaste zin).
-    why: Option<String>,
-}
-
-/// Splitst `host[:poort]` met de standaardpoort van het schema.
-fn split_host(host: &str, https: bool) -> (&str, u16) {
-    let default = if https { 443 } else { 80 };
-    match host.rsplit_once(':') {
-        Some((h, p)) if !h.contains(':') => (h, p.parse().unwrap_or(default)),
-        _ => (host, default),
-    }
-}
-
-/// Een fout van leanhttp in de taal van leans3.
-fn io_error(e: &leanhttp::Error) -> IoError {
-    match e {
-        leanhttp::Error::Io(leanhttp::IoError::TimedOut) => IoError::TimedOut,
-        leanhttp::Error::Io(leanhttp::IoError::Closed) => IoError::Closed,
-        leanhttp::Error::UnexpectedEof | leanhttp::Error::Eof => IoError::UnexpectedEof,
-        _ => IoError::Other("http failed"),
-    }
-}
-
-/// De body van een PUT als leanhttp-stroom.
-struct Body<'b>(&'b mut (dyn leans3::AsyncRead + Unpin));
-
-impl leanhttp::AsyncRead for Body<'_> {
-    fn poll_read(
-        &mut self,
-        cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<Result<usize, leanhttp::IoError>> {
-        Pin::new(&mut *self.0)
-            .poll_read(cx, buf)
-            .map(|r| r.map_err(|_| leanhttp::IoError::Other))
-    }
-}
-
-impl<C: Connect, R: Resolve> leans3::Transport for Transport<'_, C, R> {
-    type Response = Response<C::Conn>;
-
-    async fn send(&mut self, req: leans3::Request<'_, '_>) -> Result<Self::Response, IoError> {
-        let scheme = if req.https { "https" } else { "http" };
-        let url = format!("{scheme}://{}{}", req.host, req.target);
-        let mut header = leanhttp::Header::new();
-        for h in req.headers {
-            header
-                .set(h.name, &h.value)
-                .map_err(|_| IoError::Other("invalid header"))?;
-        }
-        let (body, mut stream, body_len) = match req.body {
-            leans3::Body::None => (None, None, 0),
-            leans3::Body::Bytes(b) => (Some(b), None, 0),
-            leans3::Body::Stream { source, len } => (None, Some(Body(source)), len),
-        };
-        let (host, port) = split_host(req.host, req.https);
-        let mut dial = self.http.web();
-        let conn = leanhttp::Dial::dial(
-            &mut dial,
-            Target {
-                https: req.https,
-                host,
-                port,
-            },
-        )
-        .await;
-        let tls = dial.last_error();
-        drop(dial);
-        let conn = match conn {
-            Ok(c) => c,
-            Err(e) => {
-                self.why = Some(self.http.reason(e, tls));
-                return Err(IoError::Other("dial failed"));
-            }
-        };
-        let call = leanhttp::Call {
-            method: req.method,
-            url: &url,
-            header,
-            body,
-            body_reader: stream.as_mut().map(|s| s as &mut dyn leanhttp::AsyncRead),
-            body_len,
-            header_timeout: Some(HEADER_TIMEOUT),
-            // Een getekend verzoek volgt nooit een redirect.
-            no_follow: true,
-        };
-        let inner = leanhttp::send(conn, call).await.map_err(|e| io_error(&e))?;
-        Ok(Response { inner })
-    }
-}
-
-/// Het antwoord: status, koppen, en de body op de verbinding.
-pub struct Response<C> {
-    inner: leanhttp::Response<Link<C>>,
-}
-
-impl<C: leanhttp::Conn + Unpin> leans3::AsyncRead for Response<C> {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<Result<usize, IoError>> {
-        // Een verse future per poll: de brug van applib kopieert pas als er
-        // bytes zijn, dus wegvallen na `Pending` verliest niets.
-        let this = self.get_mut();
-        match pin!(this.inner.read(buf)).poll(cx) {
-            Poll::Ready(r) => Poll::Ready(r.map_err(|e| io_error(&e))),
-            Poll::Pending => Poll::Pending,
-        }
-    }
-}
-
-impl<C: leanhttp::Conn + Unpin> leans3::Response for Response<C> {
-    fn status(&self) -> u16 {
-        self.inner.status
-    }
-
-    fn reason(&self) -> &str {
-        &self.inner.reason
-    }
-
-    fn header(&self, name: &str) -> Option<&str> {
-        self.inner.header.get(name)
-    }
-
-    fn content_length(&self) -> Option<u64> {
-        self.inner.length
     }
 }
 
@@ -586,6 +414,7 @@ impl<S: SystemApi> leans3::AsyncRead for KernSource<'_, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::pin::pin;
     use hopos_runner::KernSys;
     use hopos_runner::fake::{FakeKern, FakeStore};
     use runner::{Slot, StoreOp};
@@ -607,13 +436,6 @@ mod tests {
             runner::StoreNext::Task(t) => t,
             other => panic!("no task: {other:?}"),
         }
-    }
-
-    #[test]
-    fn split_host_ports() {
-        assert_eq!(split_host("s3.example.com", true), ("s3.example.com", 443));
-        assert_eq!(split_host("10.0.2.2:9000", false), ("10.0.2.2", 9000));
-        assert_eq!(split_host("host", false), ("host", 80));
     }
 
     /// Een S3 in RAM achter het leans3-transport: GET geeft het object in

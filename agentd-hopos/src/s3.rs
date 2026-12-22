@@ -68,7 +68,7 @@ fn client_for(s3: &S3Config, wall_secs: fn() -> u64) -> leans3::Client {
 }
 
 /// De tekst van een leans3-fout, met de stap van de kale dial erbij als die faalde.
-fn say<C: Connect, R: Resolve>(client: &mut Client<C, R>, e: &leans3::Error) -> String {
+pub(crate) fn say<C: Connect, R: Resolve>(client: &mut Client<C, R>, e: &leans3::Error) -> String {
     match client.dial_why() {
         Some(why) => format!("{e} ({why})"),
         None => format!("{e}"),
