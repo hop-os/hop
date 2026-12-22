@@ -816,7 +816,7 @@ impl Agent {
     }
 
     fn maybe_probe(&mut self, now: Nanos, id: &str) {
-        let Some(e) = self.tasks.get(id) else {
+        let Some(e) = self.tasks.get_mut(id) else {
             return;
         };
         let Some(hc) = self
@@ -826,8 +826,7 @@ impl Agent {
         else {
             return;
         };
-        // De opstartgratie: trage services krijgen de tijd.
-        if hc.initial_timeout > 0 && Time(now).since(e.task.started_at) < hc.initial_timeout {
+        if !e.check.ask(now, hc) {
             return;
         }
         match health::probe_for(&e.task, hc, self.settings.health_timeout()) {
@@ -836,47 +835,51 @@ impl Agent {
                 self.push(Action::Probe { task_id, probe });
             }
             // Geen poort met die naam: een mislukte controle.
-            Err(()) => self.on_probe(now, id, Outcome::Tcp(false)),
+            Err(()) => {
+                self.on_probe(now, id, Outcome::Tcp(false));
+            }
         }
     }
 
     /// De uitkomst van een [`Action::Probe`].
-    pub fn on_probe(&mut self, now: Nanos, id: &str, outcome: Outcome) {
-        let Some(e) = self.tasks.get(id) else {
-            return;
+    ///
+    /// Een taak die intussen stopte of vervangen is, is er niet meer: dan telt
+    /// de uitkomst niet. Geeft of de taak hierdoor omviel.
+    pub fn on_probe(&mut self, now: Nanos, id: &str, outcome: Outcome) -> bool {
+        let Some(e) = self.tasks.get_mut(id) else {
+            return false;
         };
-        if e.task.state != TaskState::Running {
-            return;
+        e.check.asked = false;
+        if e.task.state != TaskState::Running || outcome == Outcome::Skipped {
+            return false;
         }
         let name = e.task.job_name.clone();
-        let threshold = self
-            .jobs
-            .get(&name)
-            .and_then(|j| j.health_check.as_ref())
-            .map_or(0, |hc| hc.failure_threshold);
-        let Some(e) = self.tasks.get_mut(id) else {
-            return;
+        let Some(hc) = self.jobs.get(&name).and_then(|j| j.health_check.as_ref()) else {
+            return false;
         };
         let healthy = health::is_healthy(outcome, &e.check);
-        match health::apply(&mut e.check, healthy, now, threshold) {
-            Verdict::Unhealthy => {
+        match health::apply(&mut e.check, healthy, now, hc) {
+            Verdict::Fine => false,
+            Verdict::Booted => {
+                self.push(Action::Notify {
+                    job: name,
+                    event: Event::Started,
+                });
+                false
+            }
+            Verdict::Fallen => {
+                // Alleen een taak die ooit goed antwoordde, draaide stabiel:
+                // een opstarttijd die om is, verdient geen schone teller.
+                let ran = e.check.booted;
                 e.task.state = TaskState::Failed;
                 e.check = Check::default();
                 self.push(Action::Notify {
                     job: name,
                     event: Event::Crash,
                 });
-                self.schedule_restart(now, id, true);
+                self.schedule_restart(now, id, ran);
+                true
             }
-            Verdict::Healthy { passed: true } if !e.check.notified_healthy => {
-                // De eerste geslaagde controle: klaar voor verkeer.
-                e.check.notified_healthy = true;
-                self.push(Action::Notify {
-                    job: name,
-                    event: Event::Started,
-                });
-            }
-            Verdict::Healthy { .. } => {}
         }
     }
 

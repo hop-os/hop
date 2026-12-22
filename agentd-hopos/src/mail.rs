@@ -121,6 +121,13 @@ pub enum Remote {
 pub enum Mail {
     /// Van de lease-taak.
     Lease(LeaseReply),
+    /// De uitkomst van een gezondheidscontrole ([`crate::probe`]).
+    Probed {
+        /// De taak.
+        task_id: String,
+        /// De uitkomst.
+        outcome: agent::Outcome,
+    },
     /// Een regel voor de console van een taak die zelf niet logt.
     Note(String),
     /// Het antwoord op een register of heartbeat.

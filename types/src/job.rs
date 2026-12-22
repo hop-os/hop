@@ -158,13 +158,18 @@ pub struct HealthCheck {
     pub path: String,
     /// HTTP/TCP: de benoemde poort (standaard `"http"`).
     pub port: String,
-    /// Hoe vaak er gecheckt wordt (0 = standaard, 10 s).
+    /// Hoe vaak er gecheckt wordt; 0 is elke ronde van de monitor (5 s, op een
+    /// host `timeouts.health_check_interval`), en vaker dan dat kan niet.
     pub interval: Nanos,
     /// HTTP/TCP: de timeout per poging (0 = standaard, 5 s).
     pub timeout: Nanos,
-    /// Hoe lang een nieuwe taak mag doen over gezond worden (0 = standaard, 30 s).
+    /// De opstarttijd: hoe lang een nieuwe taak over zijn eerste goede antwoord
+    /// mag doen (0 = standaard, 30 s). Tot dan tellen mislukte checks niet; is
+    /// de tijd om, dan is de taak omgevallen. Een app die bij zijn start
+    /// minuten herstelt, zet hem ruim.
     pub initial_timeout: Nanos,
-    /// Opeenvolgende mislukkingen voordat de taak ongezond is (0 = standaard, 3).
+    /// Opeenvolgende mislukkingen na het eerste goede antwoord voordat de taak
+    /// omgevallen is (0 = standaard, 3).
     pub failure_threshold: i64,
 }
 
@@ -296,6 +301,19 @@ impl Job {
         }
     }
 
+    /// Toetst of de health check op zijn runner kan. Een `file`-check leest een
+    /// bestand op de host, en een app op HopOS heeft geen host.
+    pub fn check_probe(&self) -> Result {
+        let file = |hc: &HealthCheck| hc.kind == Some(CheckType::File);
+        if self.driver() == Driver::Hop && self.health_check.as_ref().is_some_and(file) {
+            return Err(Error::Invalid {
+                field: Name::new("health_check"),
+                why: "a file check needs a host; on HopOS use type http or tcp",
+            });
+        }
+        Ok(())
+    }
+
     /// Toetst of er iets te draaien valt: een commando, een image, of de
     /// hop-driver met minstens één artifact (meer artifacts is hoe één job
     /// meerdere architecturen overspant; de agent kiest per node).
@@ -307,7 +325,7 @@ impl Job {
                 why: "command or image required (or driver \"hop\" with at least one artifact)",
             });
         }
-        Ok(())
+        self.check_probe()
     }
 
     /// Leest een job uit een JSON-waarde.

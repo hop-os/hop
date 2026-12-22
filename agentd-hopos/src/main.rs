@@ -4,7 +4,7 @@
 //! (`HOPOS_*`, zie `agentd_hopos::env`), de system-client naar de kern, en
 //! de [`Node`]: agent, leader (standalone, of via de verkiezing in een
 //! cluster: `HOPOS_LOCK_*`, zie `agentd_hopos::lock`) en de
-//! HopOS-runner. Daarna drie soorten taken op de executor van de app-core:
+//! HopOS-runner. Daarna deze taken op de executor van de app-core:
 //!
 //! - de eigenaar: bezit de [`Node`], handelt de verzoeken uit de [`Hub`]
 //!   af en tikt elke seconde. Wat de node bij de kern vraagt (een slot, een
@@ -26,6 +26,8 @@
 //!   werker vast. Een open stroom (`/v1/events`, een log-tail) houdt zijn
 //!   werker vast en vraagt de eigenaar elke halve seconde wat er bij kwam.
 //!
+//! - de probe-taak (`agentd_hopos::probe`): de gezondheidscontroles van de
+//!   apps met een `health_check`, elk met een termijn;
 //! - de kloktaak: elk uur een SNTP-meting (`pool.ntp.org`) als bericht naar
 //!   de eigenaar, die de klok van de kern zet met `SET_CLOCK` over zijn
 //!   eigen verbinding. De eerste meting is een stap van de start, vóór alles
@@ -75,8 +77,7 @@
 //! Op QEMU: `tools/qemu-test-hop.sh` in de HopOS-repo boot de kern met deze
 //! ELF in slot 1 (env, token, wandklok, poorten 8080 en 9080 doorgezet),
 //! stuurt van buiten een jobspec en eist appspike in slot 2 (29-09 groen).
-//! Wat daar nog niet is: health probes. De cluster over het LAN toetst
-//! `tools/qemu-test-cluster.sh` in deze repo. Zonder tijdserver (geen DNS,
+//! De cluster over het LAN toetst `tools/qemu-test-cluster.sh` in deze repo. Zonder tijdserver (geen DNS,
 //! geen internet, en geen `hopos.ntp` op het LAN) start Hop niet: de eerste
 //! SNTP-meting moet lukken (`HOP_FATAL step=clock`).
 
@@ -101,6 +102,7 @@ use agentd_hopos::env::INIT_JOBS_FILE;
 use agentd_hopos::forward::{self, Routed, STREAM_IDLE};
 use agentd_hopos::lock::{self, ClusterConfig};
 use agentd_hopos::mail::{DispatchQueue, Inbox, LeaseQueue, LinkQueue, Mail, Nap, StateQueue};
+use agentd_hopos::probe::{ProbeQueue, probe_task};
 use agentd_hopos::restart;
 use agentd_hopos::sntp::{self, NtpLink, PACKET, Sample};
 use agentd_hopos::{
@@ -189,6 +191,8 @@ static STATE_Q: StateQueue = Mailbox::new();
 static DISPATCH_Q: DispatchQueue = Mailbox::new();
 /// De brievenbus van de eigenaar.
 static INBOX: Inbox = Mailbox::new();
+/// De rij naar de probe-taak.
+static PROBES: ProbeQueue = Mailbox::new();
 
 /// Nieuws op de console, van de store-taak naar de eigenaar: de lange wacht
 /// (`NEXT_STORE` met `NEXT_STORE_LOGS`) gaf `LOG_NEWS`, dus de eigenaar haalt
@@ -645,7 +649,7 @@ async fn start_cluster(
 
 /// Waarvoor de eigenaar wakker werd.
 enum Woke {
-    /// Een bericht van de cluster.
+    /// Een bericht van de cluster of van de probe-taak.
     Mail(Mail),
     /// Een stap van de lopende download.
     Piece(u64, Piece),
@@ -787,6 +791,13 @@ where
         }
     }
     WANTED.store(node.wanted(), Relaxed);
+    for p in node.take_probes() {
+        if let Err(sync::Full(p)) = PROBES.try_send(p) {
+            let outcome = agent::Outcome::Skipped;
+            let task_id = p.task_id;
+            node.on_mail(Mail::Probed { task_id, outcome }, 0);
+        }
+    }
 }
 
 /// De keep-alive-verbindingen die de werkers van één poort teruggeven aan
@@ -1177,6 +1188,16 @@ async fn resident(app: &'static App) {
         fatal(app, &mut node, "sweep", f).await;
     }
     flush(&mut node);
+    let prober = cluster_client(app, net, exec, 7, CLUSTER_IDLE);
+    if let Err(e) = exec.spawn(probe_task(prober, &PROBES, &INBOX, ExecNap(exec))) {
+        fail(
+            app,
+            EXIT_INTERNAL,
+            "spawn",
+            format_args!("the probe task: {e}"),
+        )
+        .await;
+    }
     let clock = clock_task(net, exec, ntp_host.clone(), ntp_port, NTP_EVERY);
     if let Err(e) = exec.spawn(clock) {
         fail(
@@ -1302,8 +1323,8 @@ async fn resident(app: &'static App) {
             let set = node.set_clock(&sample, exec.now()).await;
             clock_set(app, set, &sample, &ntp_host).await;
         }
-        // De antwoorden van de taken van de cluster (lease, link, staat,
-        // dispatch); standalone blijft de inbox leeg.
+        // De antwoorden van de probe-taak en van de taken van de cluster
+        // (lease, link, staat, dispatch).
         while let Some(m) = INBOX.try_recv() {
             node.on_mail(m, now(app));
             flush(&mut node);

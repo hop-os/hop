@@ -685,7 +685,7 @@ fn apply<C: Cluster>(cluster: &mut C, now: Nanos, req: &Request) -> (Response, L
         Ok(job) => job,
         Err(r) => return (r, LeaderEffect::None),
     };
-    if let Err(e) = job.check_rollable() {
+    if let Err(e) = job.check_probe().and_then(|()| job.check_rollable()) {
         let why = alloc::format!("{e}");
         let line = alloc::format!("hop: {why} HOP_JOB_REFUSED");
         return (Response::error(400, &why), LeaderEffect::Log(line));

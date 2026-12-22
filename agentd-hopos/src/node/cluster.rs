@@ -394,11 +394,23 @@ impl<S: SystemApi + agent::Store, I: Images> Node<S, I> {
     }
 
     /// Verwerkt een antwoord van een van de taken van de cluster.
+    ///
+    /// Of van de probe-taak ([`crate::probe`]), ook zonder cluster; wat de
+    /// agent daarna wil, doet de volgende tik.
     pub fn on_mail(&mut self, mail: Mail, now: Nanos) {
+        if let Mail::Probed { task_id, outcome } = &mail {
+            if self.agent.on_probe(now, task_id, *outcome) {
+                self.lines.push(format!(
+                    "hop: task {task_id} failed its health check; it restarts on the backoff HOP_UNHEALTHY"
+                ));
+            }
+            return;
+        }
         if self.cluster.is_none() {
             return;
         }
         match mail {
+            Mail::Probed { .. } => {}
             Mail::Lease(r) => {
                 let Some(c) = self.cluster.as_mut() else {
                     return;

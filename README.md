@@ -71,6 +71,38 @@ the connection and the sink differ.
                           "endpoint": "https://de-s3.storage.bunnycdn.com", "path_style": "true" } }]
 ```
 
+## Health checks and restarts
+
+A job with a `health_check` is probed on the node that runs it, on a host and
+on HopOS alike, in two phases:
+
+1. **Boot.** Until the first good answer only `initial_timeout` counts (default
+   30 s); failed probes do not. An app that restores for minutes at its start
+   sets it to the longest start it may have.
+2. **Running.** After the first good answer, `failure_threshold` failures in a
+   row (default 3) mean the task has fallen over.
+
+```json
+"health_check": { "type": "http", "path": "/healthz", "port": "http",
+                  "initial_timeout": "10m", "interval": "10s",
+                  "timeout": "5s", "failure_threshold": 3 }
+```
+
+`http` is a GET, and 200 to 399 is good; `tcp` is a connection that opens;
+`file` is a file whose mtime moves, on a host only: `apply` refuses it for a
+`hop` job. A task has one probe out at a time, at most one per monitor round
+(5 s), each within `timeout` (default 5 s). Without a `health_check` nothing is
+probed.
+
+Everything that falls over waits on one timer: a crash, a failed health check,
+a failed download, and a placement the kernel refuses. The first restart after
+a fall is immediate (a refused placement waits 1 s), then the wait is 1, 2, 4,
+8, 16 and 30 s; after
+`restart_window` (default 5 min) of running it starts again at the beginning.
+`max_restarts` gives up after that many restarts. A refused placement goes back
+to the leader, which tries the other nodes at once; it waits only on the node
+that refused it, is never given up, and a new version of the job does not wait.
+
 ## On a host
 
 ```

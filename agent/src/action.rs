@@ -100,6 +100,8 @@ pub enum Outcome {
     Tcp(bool),
     /// De mtime van het bestand, of `None` als het er niet is.
     File(Option<Time>),
+    /// De executor kon de controle niet doen (zijn rij was vol): geen oordeel.
+    Skipped,
 }
 
 /// Een gebeurtenis voor de leader.

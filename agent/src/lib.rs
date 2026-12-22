@@ -84,6 +84,10 @@ pub const DEFAULT_RESTART_WINDOW: u64 = 5 * types::time::MINUTE;
 /// De bovengrens van de backoff tussen twee herstarts.
 pub const MAX_RESTART_DELAY: u64 = 30 * types::time::SECOND;
 
+/// Hoe lang een nieuwe taak over zijn eerste goede antwoord mag doen als de
+/// job geen `initial_timeout` zet.
+pub const DEFAULT_BOOT_TIMEOUT: u64 = 30 * types::time::SECOND;
+
 /// Zoveel opeenvolgende mislukte controles voordat een taak ongezond is (15 s bij 5 s interval).
 pub const DEFAULT_FAILURE_THRESHOLD: u32 = 3;
 

@@ -23,6 +23,8 @@
 //!   keep-alive-verbindingen tussen twee verzoeken, bij de acceptor in
 //!   plaats van bij een werker.
 //!
+//! - [`probe`]: de probe-taak, de gezondheidscontroles van de apps.
+//!
 //! - De cluster (`HOPOS_LOCK_*`): de lock ([`lock`], [`s3`]),
 //!   de taken die het net op gaan en hun rijen ([`mail`], [`lease`],
 //!   [`link`], [`relay`]), en de doorgiftes van de verbindingstaken naar
@@ -62,6 +64,7 @@ pub mod mail;
 mod node;
 pub mod objstore;
 mod park;
+pub mod probe;
 pub mod relay;
 pub mod restart;
 pub mod s3;

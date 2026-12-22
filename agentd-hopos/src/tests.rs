@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use abi::systemapi::PrivOp;
@@ -1831,4 +1831,300 @@ fn a_failed_download_starts_once_per_timer_step() {
         total += now;
     }
     assert!((5..=8).contains(&total), "{total}");
+}
+
+// ---- Gezondheidscontroles ----
+
+/// Wat de nep-app op een controle doet.
+#[derive(Clone, Copy, PartialEq)]
+enum App {
+    /// Antwoordt met deze status.
+    Says(u16),
+    /// Neemt de verbinding aan en antwoordt nooit.
+    Hangs,
+}
+
+/// De adressen die Hop vroeg.
+type Asked = Rc<RefCell<Vec<([u8; 4], u16)>>>;
+
+/// De app achter elk adres, en welk adres er gevraagd werd.
+#[derive(Clone)]
+struct AppNet(Rc<Cell<App>>, Asked);
+
+struct AppConn(App, usize);
+
+impl AsyncRead for AppConn {
+    fn poll_read(&mut self, _: &mut Context<'_>, buf: &mut [u8]) -> Poll<Result<usize, IoError>> {
+        let App::Says(status) = self.0 else {
+            return Poll::Pending;
+        };
+        let all = format!("HTTP/1.1 {status} X\r\nContent-Length: 0\r\n\r\n");
+        let rest = &all.as_bytes()[self.1..];
+        let n = rest.len().min(buf.len());
+        buf[..n].copy_from_slice(&rest[..n]);
+        self.1 += n;
+        Poll::Ready(Ok(n))
+    }
+}
+
+impl AsyncWrite for AppConn {
+    fn poll_write(&mut self, _: &mut Context<'_>, buf: &[u8]) -> Poll<Result<usize, IoError>> {
+        Poll::Ready(Ok(buf.len()))
+    }
+}
+
+impl Close for AppConn {
+    fn poll_close(&mut self, _: &mut Context<'_>) -> Poll<Result<(), IoError>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl crate::Connect for AppNet {
+    type Conn = AppConn;
+    async fn connect(&mut self, ip: [u8; 4], port: u16) -> Result<AppConn, String> {
+        self.1.borrow_mut().push((ip, port));
+        Ok(AppConn(self.0.get(), 0))
+    }
+}
+
+/// De termijn van een controle: om zodra de test het zegt.
+#[derive(Clone)]
+struct Limit(Rc<Cell<bool>>);
+
+impl crate::mail::Nap for Limit {
+    async fn nap(&self, _: Duration) {
+        core::future::poll_fn(|_| match self.0.get() {
+            true => Poll::Ready(()),
+            false => Poll::Pending,
+        })
+        .await;
+    }
+}
+
+const CHECKED: &str = r#"{"name":"web","artifacts":[{"url":"http://images/web.elf"}],"cpu_shares":1024,"memory_limit":33554432,"ports":{"http":80},"health_check":{"path":"/healthz"}}"#;
+
+/// Eén node met een app die een controle heeft.
+struct Bench {
+    n: TestNode,
+    k: FakeKern,
+    app: Rc<Cell<App>>,
+    asked: Asked,
+    now: u64,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let (mut n, k) = node();
+        http(&mut n, Port::Leader, wire("POST", "/v1/jobs", CHECKED));
+        Self {
+            n,
+            k,
+            app: Rc::new(Cell::new(App::Says(200))),
+            asked: Rc::default(),
+            now: T0,
+        }
+    }
+
+    /// Eén seconde: de tik, de downloads, en de controles die eruit komen.
+    /// Van een app die hangt, loopt de termijn om.
+    fn second(&mut self) {
+        self.now += types::time::SECOND;
+        block_on(self.n.tick(self.now)).unwrap();
+        block_on(self.n.settle(self.now));
+        for p in self.n.take_probes() {
+            let over = self.app.get() == App::Hangs;
+            let outcome = block_on(self.check(&p, over));
+            let task_id = p.task_id;
+            self.n
+                .on_mail(crate::mail::Mail::Probed { task_id, outcome }, self.now);
+        }
+    }
+
+    async fn check(&self, p: &crate::probe::ProbeJob, over: bool) -> agent::Outcome {
+        let net = AppNet(self.app.clone(), self.asked.clone());
+        let rng = applib::rand::Rng::from_seed(b"probe", || 7);
+        let mut client = crate::client::Client::new(net, crate::fetch::IpOnly, rng, || None);
+        let limit = Limit(Rc::new(Cell::new(over)));
+        crate::probe::check(&mut client, p.ip, &p.probe, &limit).await
+    }
+
+    fn seconds(&mut self, n: u64) {
+        for _ in 0..n {
+            self.second();
+        }
+    }
+
+    fn task(&self) -> types::Task {
+        let mut all = self.n.agent().tasks();
+        let t = all.next().unwrap().clone();
+        assert!(all.next().is_none());
+        t
+    }
+
+    fn unhealthy(&mut self) -> usize {
+        let lines = self.n.take_lines();
+        lines.iter().filter(|l| l.contains("HOP_UNHEALTHY")).count()
+    }
+}
+
+/// Een app die antwoordt: Hop vraagt zijn slot-adres en zijn poort, om de
+/// monitorronde, en laat hem met rust.
+#[test]
+fn an_app_that_answers_its_health_check_stays() {
+    let mut b = Bench::new();
+    let id = b.task().id;
+    b.seconds(60);
+    assert_eq!((b.task().id, b.unhealthy()), (id, 0));
+    let asked = b.asked.borrow();
+    assert!((11..=13).contains(&asked.len()), "{}", asked.len());
+    let slot = u64::try_from(b.task().pid).unwrap();
+    assert!(asked.iter().all(|a| *a == (applib::net::slot_ip(slot), 80)));
+}
+
+/// Zonder `health_check` vraagt niemand iets.
+#[test]
+fn a_job_without_a_health_check_is_never_probed() {
+    let (mut n, _k) = node();
+    http(&mut n, Port::Leader, wire("POST", "/v1/jobs", JOB));
+    for s in 1..=60 {
+        block_on(n.tick(T0 + s * types::time::SECOND)).unwrap();
+        assert!(n.take_probes().is_empty());
+    }
+}
+
+/// Een app die na een goed antwoord blijft hangen: na drie missers stopt Hop
+/// hem en start hij opnieuw, langs dezelfde timer als een crash. Hangt de
+/// nieuwe ook, dan is hij in zijn opstartfase, en komt de volgende pas na de
+/// opstarttijd plus een langere stap.
+#[test]
+fn an_app_that_hangs_restarts_on_the_one_timer() {
+    let mut b = Bench::new();
+    b.seconds(10);
+    let first = b.task().id;
+    b.app.set(App::Hangs);
+    b.seconds(9);
+    assert_eq!((b.task().id, b.unhealthy()), (first.clone(), 0));
+    b.seconds(7);
+    let second = b.task();
+    assert_ne!(second.id, first);
+    assert_eq!((second.restart_count, b.unhealthy()), (1, 1));
+    let stop = PrivOp::StopSlot.op();
+    assert!(b.k.0.borrow().ops.contains(&stop), "the slot was stopped");
+    assert_eq!(start_slots(&b.k), 2);
+    // De opstartfase: 30 s lang telt geen misser.
+    b.seconds(29);
+    assert_eq!(b.task().id, second.id);
+    b.seconds(10);
+    assert_eq!((b.task().restart_count, b.unhealthy()), (2, 1));
+    // En weer gezond.
+    b.app.set(App::Says(200));
+    let third = b.task().id;
+    b.seconds(60);
+    assert_eq!((b.task().id, b.unhealthy()), (third, 0));
+}
+
+#[test]
+fn an_app_that_recovers_before_the_limit_stays() {
+    let mut b = Bench::new();
+    b.seconds(10);
+    let id = b.task().id;
+    for _ in 0..4 {
+        b.app.set(App::Says(503));
+        b.seconds(10);
+        b.app.set(App::Says(200));
+        b.seconds(5);
+    }
+    assert_eq!((b.task().id, b.unhealthy()), (id, 0));
+    assert_eq!(start_slots(&b.k), 1);
+}
+
+/// Terwijl een controle hangt, tikt de node door: zijn eigen heartbeat, de
+/// API en de andere taken; en er komt geen tweede controle bij.
+#[test]
+fn a_hanging_probe_does_not_hold_up_the_node() {
+    let mut b = Bench::new();
+    b.app.set(App::Hangs);
+    let mut p = Vec::new();
+    while p.is_empty() {
+        b.now += types::time::SECOND;
+        block_on(b.n.tick(b.now)).unwrap();
+        p = b.n.take_probes();
+    }
+    let net = AppNet(b.app.clone(), b.asked.clone());
+    let rng = applib::rand::Rng::from_seed(b"probe", || 7);
+    let mut client = crate::client::Client::new(net, crate::fetch::IpOnly, rng, || None);
+    let over = Rc::new(Cell::new(false));
+    let limit = Limit(over.clone());
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut hanging = pin!(crate::probe::check(
+        &mut client,
+        p[0].ip,
+        &p[0].probe,
+        &limit
+    ));
+    // Twee minuten: ruim voorbij de 30 s waarna de leader een stille agent
+    // dood verklaart.
+    for _ in 0..120 {
+        assert!(hanging.as_mut().poll(&mut cx).is_pending());
+        b.now += types::time::SECOND;
+        block_on(b.n.tick(b.now)).unwrap();
+        assert!(b.n.take_probes().is_empty(), "one probe at a time");
+    }
+    let (status, body) = http(&mut b.n, Port::Agent, wire("GET", "/v1/status", ""));
+    assert_eq!(status, 200);
+    assert!(body.contains(r#""agents":1"#), "{body}");
+    assert!(body.contains(r#""total_placed":1"#), "{body}");
+    // De termijn beëindigt hem.
+    over.set(true);
+    let got = hanging.as_mut().poll(&mut cx);
+    assert_eq!(got, Poll::Ready(agent::Outcome::Http(None)));
+}
+
+/// Een nieuwe versie of een delete terwijl een controle loopt: de uitkomst
+/// van de oude taak raakt niemand.
+#[test]
+fn a_task_replaced_during_its_probe_is_left_alone() {
+    let mut b = Bench::new();
+    b.seconds(10);
+    let old = b.task().id;
+    let gone = |b: &mut Bench| {
+        for _ in 0..5 {
+            let mail = crate::mail::Mail::Probed {
+                task_id: old.clone(),
+                outcome: agent::Outcome::Http(None),
+            };
+            b.n.on_mail(mail, b.now);
+        }
+    };
+    let v2 = CHECKED.replace("/healthz", "/ready");
+    http(&mut b.n, Port::Leader, wire("POST", "/v1/jobs", &v2));
+    let new = b.task().id;
+    assert_ne!(new, old);
+    gone(&mut b);
+    assert_eq!((b.task().id, b.unhealthy()), (new, 0));
+    http(&mut b.n, Port::Leader, wire("DELETE", "/v1/jobs/web", ""));
+    gone(&mut b);
+    b.seconds(5);
+    assert_eq!(b.n.agent().tasks().count(), 0);
+}
+
+/// Een TCP-check vraagt alleen de verbinding; een file-check kan hier niet, en
+/// dat zegt `apply`.
+#[test]
+fn a_tcp_check_connects_and_a_file_check_is_refused() {
+    let mut b = Bench::new();
+    let p = crate::probe::ProbeJob {
+        task_id: String::from("t"),
+        ip: [10, 100, 0, 3],
+        probe: agent::Probe::Tcp {
+            port: 7,
+            timeout: 1,
+        },
+    };
+    b.app.set(App::Hangs);
+    assert_eq!(block_on(b.check(&p, false)), agent::Outcome::Tcp(true));
+    let file = CHECKED.replace(r#""path""#, r#""type":"file","path""#);
+    let (status, body) = http(&mut b.n, Port::Leader, wire("POST", "/v1/jobs", &file));
+    assert_eq!(status, 400);
+    assert!(body.contains("a file check needs a host"), "{body}");
 }

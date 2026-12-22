@@ -206,7 +206,13 @@ impl Node {
                     .on_reply(&mut self.elector, &mut self.agent, &req, result);
                 self.requests(now, reqs);
             }
-            Msg::Probe { task_id, outcome } => self.agent.on_probe(now, &task_id, outcome),
+            Msg::Probe { task_id, outcome } => {
+                if self.agent.on_probe(now, &task_id, outcome) {
+                    eprintln!(
+                        "hop: task {task_id} failed its health check; it restarts on the backoff HOP_UNHEALTHY"
+                    );
+                }
+            }
             Msg::SnapshotFailed(why) => {
                 if let Some(l) = self.leader.as_mut() {
                     l.snapshot_failed();

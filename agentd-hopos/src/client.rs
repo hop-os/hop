@@ -250,6 +250,11 @@ impl<C: Connect, R: Resolve> Client<C, R> {
         })
     }
 
+    /// Of een TCP-verbinding met `ip:port` lukt; ze gaat meteen weer dicht.
+    pub async fn reach(&mut self, ip: [u8; 4], port: u16) -> bool {
+        self.connect.connect(ip, port).await.is_ok()
+    }
+
     /// Eén verzoek met de body gebufferd, hoogstens `limit` bytes.
     pub async fn request(&mut self, req: Req<'_>, limit: usize) -> Result<Reply, String> {
         let mut resp = self.open(req).await?;

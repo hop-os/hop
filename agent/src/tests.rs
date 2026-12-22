@@ -975,7 +975,16 @@ fn hc_job(kind: Option<CheckType>, threshold: i64) -> Job {
     j
 }
 
+/// Een taak met een check die al een keer goed antwoordde: na de opstartfase.
 fn run_hc(a: &mut Agent, j: Job) -> String {
+    let id = booting(a, j);
+    a.on_probe(T0, &id, Outcome::Http(Some(200)));
+    a.take_actions();
+    id
+}
+
+/// Een net gestarte taak met een check, in zijn opstartfase.
+fn booting(a: &mut Agent, j: Job) -> String {
     let id = a.run(T0, j, false).unwrap();
     a.take_actions();
     a.on_started(
@@ -1137,7 +1146,7 @@ fn check_health_tcp_refused() {
 #[test]
 fn check_health_file() {
     let mut a = agent();
-    let id = run_hc(&mut a, hc_job(Some(CheckType::File), 1));
+    let id = booting(&mut a, hc_job(Some(CheckType::File), 1));
     a.on_probe(T0, &id, Outcome::File(Some(Time(T0))));
     a.on_probe(T0 + S, &id, Outcome::File(Some(Time(T0 + S / 2))));
     assert_eq!(a.task(&id).unwrap().state, TaskState::Running);
@@ -1146,7 +1155,7 @@ fn check_health_file() {
 #[test]
 fn check_health_file_not_modified() {
     let mut a = agent();
-    let id = run_hc(&mut a, hc_job(Some(CheckType::File), 1));
+    let id = booting(&mut a, hc_job(Some(CheckType::File), 1));
     a.on_probe(T0, &id, Outcome::File(Some(Time(T0 - S))));
     a.on_probe(T0 + S, &id, Outcome::File(Some(Time(T0 - S))));
     assert_ne!(a.task(&id).map(|t| t.state), Some(TaskState::Running));
@@ -1158,6 +1167,122 @@ fn check_health_file_not_exists() {
     let id = run_hc(&mut a, hc_job(Some(CheckType::File), 1));
     a.on_probe(T0, &id, Outcome::File(None));
     assert_ne!(a.task(&id).map(|t| t.state), Some(TaskState::Running));
+}
+
+/// De opstartfase: mislukte checks tellen niet tot `initial_timeout` om is;
+/// dan is de taak omgevallen en neemt de ene timer het over.
+#[test]
+fn before_the_first_good_answer_only_the_boot_timeout_counts() {
+    let mut a = agent();
+    let mut j = hc_job(None, 1);
+    j.health_check.as_mut().unwrap().initial_timeout = 120 * S;
+    let id = booting(&mut a, j);
+    for s in (0..120).step_by(5) {
+        a.on_status(T0 + s * S, &id, Status::Running);
+        assert!(
+            probe_of(&a.take_actions()).is_some(),
+            "probed from the start"
+        );
+        a.on_probe(T0 + s * S, &id, Outcome::Http(None));
+        assert_eq!(a.task(&id).unwrap().state, TaskState::Running, "{s} s");
+    }
+    a.on_probe(T0 + 120 * S, &id, Outcome::Http(None));
+    let acts = a.take_actions();
+    assert_eq!(notes(&acts), [("hc".into(), Event::Crash)]);
+    assert_eq!(stops(&acts), core::slice::from_ref(&id));
+    let next = starts(&acts).pop().unwrap();
+    assert_eq!(a.task(&next).unwrap().restart_count, 1);
+}
+
+/// Zonder `initial_timeout` is de opstarttijd 30 s, en elke volgende keer
+/// dat hij omloopt, wacht de taak langer: ook als de opstarttijd zelf langer
+/// is dan het venster dat een stabiele taak een schone teller geeft.
+#[test]
+fn a_boot_that_never_answers_grows_the_timer() {
+    let mut a = agent();
+    let mut j = hc_job(None, 0);
+    j.restart_window = S;
+    let mut now = T0;
+    let mut id = booting(&mut a, j);
+    for want in 1..=4i64 {
+        a.on_status(now, &id, Status::Running);
+        a.on_probe(now + 29 * S, &id, Outcome::Http(None));
+        assert_eq!(a.task(&id).unwrap().state, TaskState::Running);
+        a.on_probe(now + 30 * S, &id, Outcome::Http(None));
+        now += 30 * S;
+        id = match starts(&a.take_actions()).pop() {
+            Some(n) => n,
+            None => {
+                now = a.restart_pending(&id).unwrap();
+                starts(&a.tick(now)).pop().unwrap()
+            }
+        };
+        assert_eq!(a.task(&id).unwrap().restart_count, want);
+        a.on_started(now, &id, Driver::Exec, ok(1));
+        a.take_actions();
+    }
+}
+
+/// Na het eerste goede antwoord tellen de missers, en een herstel ervoor
+/// wist ze.
+#[test]
+fn after_the_first_good_answer_the_threshold_counts() {
+    let mut a = agent();
+    let mut j = hc_job(None, 2);
+    j.health_check.as_mut().unwrap().initial_timeout = 600 * S;
+    let id = booting(&mut a, j);
+    a.on_probe(T0, &id, Outcome::Http(None));
+    a.on_probe(T0 + S, &id, Outcome::Http(Some(200)));
+    assert_eq!(notes(&a.take_actions()), [("hc".into(), Event::Started)]);
+    a.on_probe(T0 + 2 * S, &id, Outcome::Http(None));
+    a.on_probe(T0 + 3 * S, &id, Outcome::Http(Some(200)));
+    a.on_probe(T0 + 4 * S, &id, Outcome::Http(None));
+    assert_eq!(a.task(&id).unwrap().state, TaskState::Running);
+    a.on_probe(T0 + 5 * S, &id, Outcome::Http(None));
+    assert!(notes(&a.take_actions()).contains(&("hc".into(), Event::Crash)));
+}
+
+/// Hoogstens één controle tegelijk per taak, en niet vaker dan `interval`.
+#[test]
+fn one_probe_at_a_time_and_no_more_than_the_interval() {
+    let mut a = agent();
+    let mut j = hc_job(None, 0);
+    j.health_check.as_mut().unwrap().interval = 10 * S;
+    let id = booting(&mut a, j);
+    let asks = |a: &mut Agent, s: u64| {
+        a.on_status(T0 + s * S, &id, Status::Running);
+        probe_of(&a.take_actions()).is_some()
+    };
+    assert!(asks(&mut a, 0));
+    assert!(!asks(&mut a, 60), "the first one is still out");
+    a.on_probe(T0 + 60 * S, &id, Outcome::Http(Some(200)));
+    assert!(asks(&mut a, 60));
+    a.on_probe(T0 + 61 * S, &id, Outcome::Http(Some(200)));
+    assert!(!asks(&mut a, 65));
+    assert!(asks(&mut a, 70));
+    // Een executor die hem niet kwijt kon, velt geen oordeel.
+    a.on_probe(T0 + 70 * S, &id, Outcome::Skipped);
+    assert!(asks(&mut a, 80));
+}
+
+/// Een controle die terugkomt nadat zijn taak stopte of vervangen is, raakt
+/// niemand.
+#[test]
+fn an_answer_for_a_task_that_is_gone_counts_for_nobody() {
+    let mut a = agent();
+    let j = hc_job(None, 1);
+    let old = run_hc(&mut a, j.clone());
+    a.on_status(T0, &old, Status::Running);
+    let new = a.run(T0, j, true).unwrap();
+    a.on_started(T0, &new, Driver::Exec, ok(2));
+    a.take_actions();
+    a.on_probe(T0 + S, &old, Outcome::Http(None));
+    assert_eq!(a.task(&new).unwrap().state, TaskState::Running);
+    assert!(a.take_actions().is_empty());
+    a.stop_all();
+    a.take_actions();
+    a.on_probe(T0 + S, &new, Outcome::Http(None));
+    assert!(a.take_actions().is_empty());
 }
 
 #[test]
@@ -1245,7 +1370,7 @@ fn delete_job_notify() {
 #[test]
 fn first_health_check_pass_fires_started() {
     let mut a = agent();
-    let id = run_hc(&mut a, hc_job(None, 0));
+    let id = booting(&mut a, hc_job(None, 0));
     a.on_probe(T0, &id, Outcome::Http(Some(200)));
     assert_eq!(notes(&a.take_actions()), [("hc".into(), Event::Started)]);
 }
@@ -1253,7 +1378,7 @@ fn first_health_check_pass_fires_started() {
 #[test]
 fn health_check_pass_only_notifies_once() {
     let mut a = agent();
-    let id = run_hc(&mut a, hc_job(None, 0));
+    let id = booting(&mut a, hc_job(None, 0));
     for _ in 0..3 {
         a.on_probe(T0, &id, Outcome::Http(Some(200)));
     }

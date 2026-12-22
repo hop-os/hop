@@ -62,6 +62,7 @@ use crate::download::{Order, Piece};
 use crate::env::BootConfig;
 use crate::forward::{Forward, Routed};
 use crate::local::Local;
+use crate::probe::ProbeJob;
 use crate::sntp::Sample;
 use crate::{Fatal, VERSION};
 use abi::hopabi::{EXIT_INTERNAL, EXIT_KERNEL};
@@ -208,6 +209,8 @@ pub struct Node<S, I> {
     loads: VecDeque<Loading>,
     /// Het nummer van de volgende opdracht.
     next_seq: u64,
+    /// De gezondheidscontroles voor de probe-taak ([`Node::take_probes`]).
+    probes: Vec<ProbeJob>,
     /// De kern nam een herstart aan: deze Hop vertrekt zodra zijn antwoord
     /// de deur uit is ([`Node::take_leaving`], `crate::restart`).
     leaving: bool,
@@ -285,6 +288,7 @@ impl<S: SystemApi + Store, I: Images> Node<S, I> {
             next_measure: now,
             loads: VecDeque::new(),
             next_seq: 1,
+            probes: Vec::new(),
             leaving: false,
         }
     }
@@ -1041,19 +1045,25 @@ impl<S: SystemApi + Store, I: Images> Node<S, I> {
                     let st = match self.runner.status(ms, &TaskRef { id: &task_id, pid }).await {
                         Ok(RunState::Running) => Status::Running,
                         Ok(RunState::Failed) => Status::Failed,
-                        Err(e) => return Err(kern(format_args!("SLOT_STATUS of task {task_id}"), e)),
+                        Err(e) => {
+                            return Err(kern(format_args!("SLOT_STATUS of task {task_id}"), e));
+                        }
                     };
                     self.agent.on_status(now, &task_id, st);
                     if st == Status::Running {
                         self.record_usage(&task_id, pid).await?;
                     }
                 }
-                Action::Probe { .. } => self.once(
-                    "probe",
-                    String::from(
-                        "hop: health probes are not wired on HopOS yet; tasks with a health_check stay unprobed HOP_PROBE_SKIPPED",
-                    ),
-                ),
+                Action::Probe { task_id, probe } => {
+                    let slot = self.agent.task(&task_id).map(|t| t.pid);
+                    if let Some(slot) = slot.and_then(|p| u64::try_from(p).ok()) {
+                        self.probes.push(ProbeJob {
+                            task_id,
+                            ip: applib::net::slot_ip(slot),
+                            probe,
+                        });
+                    }
+                }
                 Action::Refused { job, why } => {
                     let c = self.agent.capacity();
                     self.lines.push(format!(
@@ -1214,6 +1224,11 @@ impl<S: SystemApi + Store, I: Images> Node<S, I> {
             seq: front.seq,
             artifact: front.artifact.clone(),
         })
+    }
+
+    /// De controles voor de probe-taak ([`crate::probe`]).
+    pub fn take_probes(&mut self) -> Vec<ProbeJob> {
+        core::mem::take(&mut self.probes)
     }
 
     /// Een opdracht die de rij van de downloadtaak niet in kon: de volgende

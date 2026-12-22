@@ -115,7 +115,7 @@ fn check(http: &Http, probe: &Probe) -> Outcome {
         } => {
             let url = format!("http://127.0.0.1:{port}{path}");
             let call = Call::get(&url, timeout(*t));
-            Outcome::Http(http.request(&call, 64 << 10).ok().map(|r| r.status))
+            Outcome::Http(http.open(&call).ok().map(|r| r.status()))
         }
         Probe::Tcp { port, timeout: t } => {
             let addr = SocketAddr::from(([127, 0, 0, 1], *port));
