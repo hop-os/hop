@@ -49,6 +49,12 @@ pub trait Sink {
     fn chunk(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), String>>;
 }
 
+/// Hoe lang een download mag zwijgen: tot de verbinding er is, tot de kop, en
+/// tussen twee stukken van de body. Op een host en op HopOS gelijk. Een trage
+/// download die vordert, mag zo lang duren als hij wil; een stille is mislukt,
+/// en de taak wacht de backoff van elke val uit.
+pub const SILENCE: Duration = Duration::from_secs(60);
+
 /// Hoe er gedownload wordt; van het platform.
 #[derive(Clone, Copy, Debug)]
 pub struct Fetch {

@@ -135,6 +135,29 @@ fn dripping(len: usize, every: Duration) -> String {
     addr
 }
 
+/// Een download zonder totale grens heeft een stiltetermijn per lees: wie
+/// druppelt, mag er lang over doen; wie halverwege zwijgt, is weg.
+#[test]
+fn a_download_may_be_slow_but_not_silent() {
+    let quiet = Duration::from_millis(300);
+    let read = |addr: &str| {
+        let url = format!("http://{addr}/big");
+        let mut open = Http::new().open(&Call::get(&url, quiet)).unwrap();
+        open.read_to_end(1024)
+    };
+    let t0 = std::time::Instant::now();
+    let body = read(&dripping(10, Duration::from_millis(100))).unwrap();
+    assert_eq!(body.len(), 10);
+    assert!(t0.elapsed() > 2 * quiet, "{:?}", t0.elapsed());
+
+    let err = read(&dripping(2, Duration::from_secs(5))).unwrap_err();
+    assert_eq!(
+        err,
+        Error::Http(leanhttp::Error::Io(leanhttp::IoError::TimedOut)),
+        "{err}"
+    );
+}
+
 #[test]
 fn a_dripping_server_is_cut_off_at_the_total_deadline() {
     // Elke byte komt ruim binnen de fasetermijn (5 s), dus zonder grens

@@ -57,7 +57,8 @@ app's own `tools/gate.sh` (its `std` and `hopos` builds apart).
 
 Every node downloads the same way (`runner::artifact`): a host writes the
 bytes to the task directory, a HopOS node streams them into the slot. Only
-the connection and the sink differ.
+the connection and the sink differ. A download may be slow, but not silent:
+after 60 s without a byte it has failed, and the task waits on the backoff.
 
 | URL | how |
 | --- | --- |

@@ -14,9 +14,7 @@
 //!
 //! Termijnen: de dial heeft er een (de [`Connect`] van de binary), de
 //! handshake die van `WebDial` (20 s), de kop krijgt `timeout`, en de body
-//! loopt op de stilte-grens van [`Idle`]: leanhttp zet de leestermijn voor
-//! de body op "geen", en een server die na zijn kop zwijgt zou de taak
-//! anders voor altijd vasthouden.
+//! loopt op de stilte-grens van [`Idle`].
 //!
 //! Wat hier niet staat: welke URL en welke koppen (de backends in
 //! [`crate::s3`], de link in [`crate::link`], de doorgifte in
@@ -35,37 +33,98 @@ use leantls::Entropy;
 
 use crate::fetch::{Connect, Resolve, Tcp, Trace, Web};
 
-/// Een verbinding die nooit zonder leestermijn leest.
+/// Een verbinding waarop "geen termijn" een stiltetermijn is.
 ///
-/// leanhttp's client zet de leestermijn na de kop op `None` (een download van
-/// een uur mag duren), maar een aanroep van de cluster is klein: wie na zijn
-/// kop `idle` lang niets meer stuurt, is dood. Een gezette termijn gaat
-/// ongewijzigd door.
+/// leanhttp zet de termijn na de kop op `None`: een download van een uur mag
+/// duren. Maar wie `idle` lang geen byte stuurt terwijl er iemand op wacht, is
+/// weg (een flip of een router liet de verbinding vallen, en dat zegt niemand).
+///
+/// Een termijn van applib's `TcpConn` is een vast moment vanaf het zetten, dus
+/// de stilte wordt gezet als een lees gaat wachten, en vervalt bij de volgende
+/// byte: een trage stroom die vordert, raakt hem nooit, en tijd waarin
+/// niemand leest, telt niet. Een termijn die de aanroeper zelf zet (de kop, de
+/// handshake), gaat ongewijzigd door.
 pub struct Idle<C> {
     inner: C,
     idle: Duration,
+    read: Silence,
+    write: Silence,
+}
+
+/// Waar de stilte van één richting staat.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Silence {
+    /// De aanroeper zette zelf een termijn.
+    Off,
+    /// Niemand wacht.
+    Rest,
+    /// Er wacht iemand; de termijn loopt.
+    Runs,
 }
 
 impl<C> Idle<C> {
-    /// `inner` met hoogstens `idle` stilte per lees.
+    /// `inner` met hoogstens `idle` stilte per lees of schrijf.
     pub fn new(inner: C, idle: Duration) -> Self {
-        Self { inner, idle }
+        Self {
+            inner,
+            idle,
+            read: Silence::Rest,
+            write: Silence::Rest,
+        }
     }
+}
+
+/// Eén poll van `io` onder de stilte `state`: `set` zet of wist de termijn.
+fn listen<C>(
+    inner: &mut C,
+    state: &mut Silence,
+    idle: Duration,
+    mut io: impl FnMut(&mut C) -> Poll<Result<usize, IoError>>,
+    set: impl Fn(&mut C, Option<Duration>) -> Result<(), IoError>,
+) -> Poll<Result<usize, IoError>> {
+    let mut got = io(inner);
+    match (&got, *state) {
+        (Poll::Pending, Silence::Rest) => {
+            set(inner, Some(idle))?;
+            *state = Silence::Runs;
+            // Nog een keer: zo staat de wekker op deze taak.
+            got = io(inner);
+        }
+        (Poll::Ready(Ok(_)), Silence::Runs) => {
+            set(inner, None)?;
+            *state = Silence::Rest;
+        }
+        _ => {}
+    }
+    got
 }
 
 impl<C: AsyncRead> AsyncRead for Idle<C> {
     fn poll_read(&mut self, cx: &mut Context<'_>, buf: &mut [u8]) -> Poll<Result<usize, IoError>> {
-        self.inner.poll_read(cx, buf)
+        listen(
+            &mut self.inner,
+            &mut self.read,
+            self.idle,
+            |c| c.poll_read(cx, buf),
+            C::set_read_timeout,
+        )
     }
 
     fn set_read_timeout(&mut self, t: Option<Duration>) -> Result<(), IoError> {
-        self.inner.set_read_timeout(Some(t.unwrap_or(self.idle)))
+        self.read = t.map_or(Silence::Rest, |_| Silence::Off);
+        self.inner.set_read_timeout(t)
     }
 }
 
 impl<C: AsyncWrite> AsyncWrite for Idle<C> {
     fn poll_write(&mut self, cx: &mut Context<'_>, buf: &[u8]) -> Poll<Result<usize, IoError>> {
-        self.inner.poll_write(cx, buf)
+        listen(
+            &mut self.inner,
+            &mut self.write,
+            self.idle,
+            |c| c.poll_write(cx, buf),
+            C::set_write_timeout,
+        )
     }
 
     fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), IoError>> {
@@ -73,7 +132,8 @@ impl<C: AsyncWrite> AsyncWrite for Idle<C> {
     }
 
     fn set_write_timeout(&mut self, t: Option<Duration>) -> Result<(), IoError> {
-        self.inner.set_write_timeout(Some(t.unwrap_or(self.idle)))
+        self.write = t.map_or(Silence::Rest, |_| Silence::Off);
+        self.inner.set_write_timeout(t)
     }
 }
 

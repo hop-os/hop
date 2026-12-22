@@ -97,7 +97,9 @@ werd een taak van een vorige boot een spook op andermans slot (02-10).
    dispatch-taak; de relay antwoordt de leader alvast "aangenomen".
 3. De downloadtaak haalt één image tegelijk, en geeft de lengte en de brokken als
    berichten. Bij de lengte vraagt de eigenaar een slot (`START_SLOT`): de
-   kern kiest het, want hij kent de bewoners die een flip overleefden.
+   kern kiest het, want hij kent de bewoners die een flip overleefden. Een
+   minuut zonder byte is een mislukte download (`runner::artifact::SILENCE`):
+   een flip breekt de open verbindingen, en dat zegt niemand.
 4. Elke brok gaat met `STREAM_IMAGE` de kern in. Alleen de laatste byte mag
    "geplaatst" geven; elke andere telling is een stop.
 5. De taak draait: `HOP_JOB_PLACED`, en een melding op `/v1/events`.

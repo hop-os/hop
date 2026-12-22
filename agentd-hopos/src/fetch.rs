@@ -40,9 +40,6 @@ use crate::node::{Images, Sink};
 /// De leesbuffer van een download: één hap die de runner in brokken naar de kern stroomt.
 pub const DOWNLOAD_BUF: usize = 64 << 10;
 
-/// Hoe lang verbinden en de kop van een download mogen duren.
-const HEADER_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(60);
-
 /// Zoekt een host op.
 pub trait Resolve {
     /// Het IPv4-adres van `host`; een fout is een zin voor de log.
@@ -153,7 +150,7 @@ impl<C: Connect, R: Resolve> HttpImages<C, R> {
         Self {
             client: Client::new(connect, resolver, rng, chain_secs),
             how: Fetch {
-                timeout: HEADER_TIMEOUT,
+                timeout: artifact::SILENCE,
                 chunk: DOWNLOAD_BUF,
                 now: Some(wall_secs),
             },

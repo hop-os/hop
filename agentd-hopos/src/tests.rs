@@ -6,7 +6,7 @@
 //! (echte frames door `applib::sys::Client`, gelezen met de decoders van
 //! `abi`), en de kern zegt `Placed`. Daarna zegt `GET /tasks` "running".
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::future::Future;
@@ -2127,4 +2127,158 @@ fn a_tcp_check_connects_and_a_file_check_is_refused() {
     let (status, body) = http(&mut b.n, Port::Leader, wire("POST", "/v1/jobs", &file));
     assert_eq!(status, 400);
     assert!(body.contains("a file check needs a host"), "{body}");
+}
+
+// ---- Een download die stilvalt ----
+
+/// Een verbinding die haar stukken met tussenpozen geeft (seconden) en daarna
+/// zwijgt of eindigt. De klok loopt een seconde per lees die moet wachten.
+struct Drip {
+    parts: VecDeque<(u64, Vec<u8>)>,
+    hangs: bool,
+    clock: Rc<Cell<u64>>,
+    due: Option<u64>,
+    since: u64,
+}
+
+impl AsyncRead for Drip {
+    fn poll_read(&mut self, _: &mut Context<'_>, buf: &mut [u8]) -> Poll<Result<usize, IoError>> {
+        let now = self.clock.get();
+        match self.parts.front_mut() {
+            Some((gap, bytes)) if now >= self.since + *gap => {
+                let n = bytes.len().min(buf.len());
+                buf[..n].copy_from_slice(&bytes[..n]);
+                bytes.drain(..n);
+                if bytes.is_empty() {
+                    self.parts.pop_front();
+                    self.since = now;
+                }
+                return Poll::Ready(Ok(n));
+            }
+            None if !self.hangs => return Poll::Ready(Ok(0)),
+            _ => {}
+        }
+        if self.due.is_some_and(|d| now >= d) {
+            return Poll::Ready(Err(IoError::TimedOut));
+        }
+        self.clock.set(now + 1);
+        Poll::Pending
+    }
+
+    fn set_read_timeout(&mut self, t: Option<Duration>) -> Result<(), IoError> {
+        self.due = t.map(|t| self.clock.get() + t.as_secs());
+        Ok(())
+    }
+}
+
+impl AsyncWrite for Drip {
+    fn poll_write(&mut self, _: &mut Context<'_>, buf: &[u8]) -> Poll<Result<usize, IoError>> {
+        Poll::Ready(Ok(buf.len()))
+    }
+}
+
+impl Close for Drip {
+    fn poll_close(&mut self, _: &mut Context<'_>) -> Poll<Result<(), IoError>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// Servers waarvan 10.0.0.1 zijn eerste `hangs` antwoorden halverwege laat
+/// vallen; met `gap` seconden tussen de stukken.
+struct DripNet {
+    hangs: Rc<Cell<u32>>,
+    gap: u64,
+    clock: Rc<Cell<u64>>,
+}
+
+impl crate::Connect for DripNet {
+    type Conn = crate::client::Idle<Drip>;
+    async fn connect(&mut self, ip: [u8; 4], _: u16) -> Result<Self::Conn, String> {
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", ELF.len());
+        let mut parts = VecDeque::from([(0, head.into_bytes())]);
+        parts.extend(ELF.chunks(8).map(|c| (self.gap, c.to_vec())));
+        let hangs = ip == [10, 0, 0, 1] && self.hangs.get() > 0;
+        if hangs {
+            self.hangs.set(self.hangs.get() - 1);
+            parts.truncate(2);
+        }
+        let drip = Drip {
+            parts,
+            hangs,
+            clock: self.clock.clone(),
+            due: None,
+            since: self.clock.get(),
+        };
+        let silence = runner::artifact::SILENCE;
+        Ok(crate::client::Idle::new(drip, silence))
+    }
+}
+
+type DripNode = Node<
+    KernSys<applib::sys::Client<hopos_runner::fake::FakeDial, hopos_runner::fake::NeverTimer>>,
+    crate::HttpImages<DripNet, crate::fetch::IpOnly>,
+>;
+
+fn drip_node(hangs: u32, gap: u64) -> (DripNode, Rc<Cell<u64>>) {
+    let clock = Rc::new(Cell::new(0));
+    let net = DripNet {
+        hangs: Rc::new(Cell::new(hangs)),
+        gap,
+        clock: clock.clone(),
+    };
+    let rng = applib::rand::Rng::from_seed(b"drip", || 7);
+    let images = crate::HttpImages::new(net, crate::fetch::IpOnly, || None, || 0, rng);
+    let sys = KernSys::new(FakeKern::new().client());
+    (Node::new(&cfg(), sys, images, T0), clock)
+}
+
+fn post(n: &mut DripNode, name: &str, ip: &str) {
+    let body = JOB
+        .replace("\"web\"", &format!("\"{name}\""))
+        .replace("images/", &format!("{ip}/"));
+    let mut req = Request::new(Method::Post, "/v1/jobs", body.as_bytes());
+    let sig = auth::sign(KEY, "POST", "/v1/jobs", body.as_bytes());
+    let sig = String::from_utf8(sig.to_vec()).unwrap();
+    req.headers.push((String::from("X-Hop-Auth"), sig));
+    block_on(n.handle_routed(Port::Leader, &req, T0)).unwrap();
+}
+
+/// Een server die de helft stuurt en dan niets: na de stilte is de start
+/// mislukt, de job die erachter wachtte start meteen, en de eerste gaat langs
+/// de ene timer. Zonder grens wachtte elke start na hem voor altijd.
+#[test]
+fn a_download_that_goes_silent_fails_and_lets_the_next_one_in() {
+    let (mut n, clock) = drip_node(2, 0);
+    post(&mut n, "stil", "10.0.0.1");
+    post(&mut n, "ander", "10.0.0.2");
+    block_on(n.settle(T0));
+    let lines = n.take_lines();
+    let at = |what: &str| lines.iter().position(|l| l.contains(what));
+    let failed = at("job stil task").expect("the first start fails");
+    assert!(lines[failed].contains("HOP_JOB_FAILED"), "{lines:?}");
+    let other = at("job ander task").expect("the other job starts");
+    assert!(lines[other].contains("HOP_JOB_PLACED"), "{lines:?}");
+    assert_eq!(other, failed + 1, "at once after it: {lines:?}");
+    // Twee keer 60 s stilte, en niets meer: de derde poging is van de timer.
+    assert!((120..=126).contains(&clock.get()), "{}", clock.get());
+    let state = |n: &DripNode| {
+        let t = n.agent().tasks().find(|t| t.job_name == "stil").unwrap();
+        (t.state, t.restart_count)
+    };
+    assert_eq!(state(&n), (types::TaskState::Failed, 1));
+    block_on(n.tick(T0 + types::time::SECOND)).unwrap();
+    block_on(n.settle(T0 + types::time::SECOND));
+    assert_eq!(state(&n), (types::TaskState::Running, 2));
+}
+
+/// Een trage download die vordert, raakt de stilte nooit: hier 50 s tussen
+/// twee stukken, en samen ruim over de 60 s.
+#[test]
+fn a_slow_download_that_moves_is_left_alone() {
+    let (mut n, clock) = drip_node(0, 50);
+    post(&mut n, "traag", "10.0.0.2");
+    block_on(n.settle(T0));
+    let t = n.agent().tasks().next().unwrap();
+    assert_eq!((t.state, t.restart_count), (types::TaskState::Running, 0));
+    assert!(clock.get() >= 180, "{}", clock.get());
 }

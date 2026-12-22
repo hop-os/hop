@@ -11,7 +11,6 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
 
 use hostnet::{WebDialer, block_on};
 use types::Artifact;
@@ -19,11 +18,6 @@ use types::Artifact;
 use crate::artifact;
 
 use super::{HostError, Result, extract};
-
-/// De termijn per fase van een download (Go: `downloadTimeout`, daar voor
-/// het hele verzoek). Hier geldt hij per verbinden, kop en elke lees: een
-/// grote download mag lang duren, een zwijgende server niet.
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// Toetst vóór er iets gebeurt of dit artifact ooit kan lukken: schema en extract.
 pub(crate) fn check(a: &Artifact) -> Result {
@@ -116,7 +110,7 @@ pub(crate) fn download_to(
         progress,
         err: None,
     };
-    let mut net = WebDialer::new(DOWNLOAD_TIMEOUT);
+    let mut net = WebDialer::new(artifact::SILENCE);
     let (got, tls) = {
         let mut dial = net.dial();
         let got = block_on(artifact::fetch(&mut dial, &HOW, a, &mut sink));
@@ -140,7 +134,7 @@ pub(crate) fn download_to(
 
 /// Hoe de host downloadt: de termijn per fase, brokken van 64 KiB, de systeemklok voor S3.
 const HOW: artifact::Fetch = artifact::Fetch {
-    timeout: DOWNLOAD_TIMEOUT,
+    timeout: artifact::SILENCE,
     chunk: 64 << 10,
     now: Some(hostnet::unix_secs),
 };

@@ -265,16 +265,16 @@ fn chain_secs() -> Option<u64> {
         .map(|ns| ns / 1_000_000_000)
 }
 
-/// TCP-verbindingen van de cluster: een aanroep die na zijn kop zwijgt,
-/// wordt na `idle` gesloten (`agentd_hopos::client::Idle`).
+/// TCP-verbindingen van de cluster, de probes en de downloads: wie `idle`
+/// lang zwijgt, is weg (`agentd_hopos::client::Idle`).
 #[derive(Copy, Clone)]
-struct ClusterConnect {
+struct QuietConnect {
     net: &'static Net,
     exec: &'static Exec,
     idle: Duration,
 }
 
-impl Connect for ClusterConnect {
+impl Connect for QuietConnect {
     type Conn = Idle<TcpConn>;
 
     async fn connect(&mut self, ip: [u8; 4], port: u16) -> Result<Self::Conn, String> {
@@ -297,7 +297,8 @@ impl Nap for ExecNap {
     }
 }
 
-/// TCP-verbindingen naar artifact-servers over de netstack van het slot.
+/// TCP-verbindingen van de object-store, zonder eigen stilte: die termijn is
+/// van `leans3http`.
 #[derive(Copy, Clone)]
 struct SlotConnect {
     net: &'static Net,
@@ -573,9 +574,9 @@ fn cluster_client(
     exec: &'static Exec,
     tag: u8,
     idle: Duration,
-) -> Client<ClusterConnect, SlotResolver> {
+) -> Client<QuietConnect, SlotResolver> {
     Client::new(
-        ClusterConnect { net, exec, idle },
+        QuietConnect { net, exec, idle },
         SlotResolver,
         quiet_rng(app, tag),
         chain_secs,
@@ -943,7 +944,7 @@ async fn work(
     hub: &'static Hub,
     slot: usize,
     port: Port,
-    mut client: Client<ClusterConnect, SlotResolver>,
+    mut client: Client<QuietConnect, SlotResolver>,
 ) {
     let mut streams = HubStreams { hub, exec, slot };
     loop {
@@ -1122,13 +1123,12 @@ async fn resident(app: &'static App) {
         )
         .await;
     }
-    let images = HttpImages::new(
-        SlotConnect { net, exec },
-        SlotResolver,
-        chain_secs,
-        wall_secs,
-        entropy(app),
-    );
+    let downloads = QuietConnect {
+        net,
+        exec,
+        idle: runner::artifact::SILENCE,
+    };
+    let images = HttpImages::new(downloads, SlotResolver, chain_secs, wall_secs, entropy(app));
     // De artifacts haalt de downloadtaak; de node houdt een eigen
     // downloader voor de kernbundel van een flip (zeldzaam, en die wacht op
     // de kern zelf, crate::flip).
@@ -1151,7 +1151,7 @@ async fn resident(app: &'static App) {
         .await;
     }
     let images = HttpImages::new(
-        SlotConnect { net, exec },
+        downloads,
         SlotResolver,
         chain_secs,
         wall_secs,
