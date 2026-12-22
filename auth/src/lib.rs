@@ -1,9 +1,9 @@
-//! De HMAC-verzoekauthenticatie (X-Hop-Auth): ondertekenen, toetsen, de weigeringen.
+//! De HMAC-verzoekauthenticatie (X-Hop-Auth): ondertekenen en toetsen.
 //!
 //! Deze crate bezit het protocol en de cryptografie die het nodig heeft
 //! (SHA-256 en HMAC-SHA256, hier zelf geschreven en getoetst tegen RFC 6234
 //! en RFC 4231). Hij bezit geen HTTP: de adapter geeft methode, pad, body en
-//! de header als waarden, en krijgt een [`Rejection`] of `Ok` terug.
+//! de header als waarden, en hoort of het klopt.
 //!
 //! De gesigneerde string is `METHOD \n PATH \n hex(sha256(body))`; de
 //! handtekening is `hex(HMAC-SHA256(key, string))` in de header `X-Hop-Auth`.
@@ -35,66 +35,13 @@
 
 mod sha256;
 
-use core::fmt;
-
 pub use sha256::{Sha256, hmac_sha256, sha256};
 
 /// De header die de handtekening draagt.
 pub const AUTH_HEADER: &str = "X-Hop-Auth";
 
-/// De grootste body die de toets aanneemt: 512 KiB.
-///
-/// De body moet gelezen zijn vóór de handtekening te toetsen is (die dekt
-/// `sha256(body)`, en er staat geen sleutel op de draad om eerst te
-/// checken), dus dit is de rem op een geheugen-DoS vóór authenticatie. Ver
-/// boven elke echte payload (een jobspec is kilobytes).
-///
-/// Hij moet strikt onder de 1 MiB-grens van de HTTP-server blijven: op of
-/// boven die grens weigert de server de body al vóór deze toets, en is deze
-/// grens onbereikbaar en ontestbaar (gemeten 21-08: bij 8 MiB paniekte
-/// `TestRequireHMAC_BodyTooLarge` in de recorder in plaats van een 413).
-pub const MAX_BODY_BYTES: usize = 512 << 10;
-
 /// Een hex-handtekening: 64 ASCII-tekens.
 pub type Signature = [u8; 64];
-
-/// Waarom een verzoek geweigerd wordt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Rejection {
-    /// De body is groter dan [`MAX_BODY_BYTES`] (HTTP 413).
-    BodyTooLarge {
-        /// De maat van de body in bytes.
-        len: usize,
-    },
-    /// Geen of een verkeerde handtekening (HTTP 401).
-    Unauthorized,
-}
-
-impl Rejection {
-    /// De HTTP-status die bij deze weigering hoort.
-    pub fn status(self) -> u16 {
-        match self {
-            Self::BodyTooLarge { .. } => 413,
-            Self::Unauthorized => 401,
-        }
-    }
-}
-
-impl fmt::Display for Rejection {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::BodyTooLarge { len } => {
-                write!(f, "request body too large ({len} > {MAX_BODY_BYTES} bytes)")
-            }
-            Self::Unauthorized => f.write_str("unauthorized"),
-        }
-    }
-}
-
-impl core::error::Error for Rejection {}
-
-/// Het resultaat van een toets.
-pub type Result<T = (), E = Rejection> = core::result::Result<T, E>;
 
 /// Voert de gesigneerde string `METHOD \n PATH \n hex(sha256(body))` aan `mac`.
 ///
@@ -151,25 +98,18 @@ pub fn path_of(url: &str) -> &str {
     rest.get(..end).unwrap_or_default()
 }
 
-/// Toetst een binnenkomend verzoek.
+/// Of een binnenkomend verzoek goed getekend is, in constante tijd vergeleken.
 ///
-/// Een lege sleutel laat alles door. Anders eerst de body-grens (vóór de
-/// handtekening, want dat is de rem op een DoS vóór authenticatie), dan de
-/// handtekening, in constante tijd vergeleken.
-pub fn verify(key: &[u8], method: &str, path: &str, body: &[u8], header: Option<&str>) -> Result {
-    if key.is_empty() {
-        return Ok(());
-    }
-    if body.len() > MAX_BODY_BYTES {
-        return Err(Rejection::BodyTooLarge { len: body.len() });
-    }
-    let expected = sign(key, method, path, body);
-    let got = header.unwrap_or_default().as_bytes();
-    if constant_time_eq(&expected, got) {
-        Ok(())
-    } else {
-        Err(Rejection::Unauthorized)
-    }
+/// Een lege sleutel laat alles door. De maat van de body begrenst de
+/// HTTP-server (`leanhttp::MAX_BODY_BYTES`, 1 MiB), vóór hij in het geheugen
+/// staat; hier is hij al gelezen.
+#[must_use]
+pub fn verify(key: &[u8], method: &str, path: &str, body: &[u8], header: Option<&str>) -> bool {
+    key.is_empty()
+        || constant_time_eq(
+            &sign(key, method, path, body),
+            header.unwrap_or_default().as_bytes(),
+        )
 }
 
 /// Vergelijkt twee byte-reeksen in een tijd die niet van de inhoud afhangt.
@@ -260,13 +200,13 @@ mod tests {
 
     #[test]
     fn require_hmac_empty_key_passes_through() {
-        assert_eq!(verify(b"", "GET", "/", b"", None), Ok(()));
+        assert!(verify(b"", "GET", "/", b"", None));
     }
 
     #[test]
     fn require_hmac_valid_signature() {
         let sig = signed(KEY, "GET", "/v1/jobs", b"");
-        assert_eq!(verify(KEY, "GET", "/v1/jobs", b"", header(&sig)), Ok(()));
+        assert!(verify(KEY, "GET", "/v1/jobs", b"", header(&sig)));
     }
 
     #[test]
@@ -274,60 +214,45 @@ mod tests {
         // De body blijft van de aanroeper: verify leent hem alleen.
         let body = br#"{"name":"api","count":3}"#;
         let sig = signed(KEY, "POST", "/v1/jobs", body);
-        assert_eq!(verify(KEY, "POST", "/v1/jobs", body, header(&sig)), Ok(()));
-    }
-
-    #[test]
-    fn require_hmac_body_too_large() {
-        // Te grote body zonder geldige handtekening: de grens moet eerst
-        // raken, vóór de handtekening getoetst wordt.
-        let body = std::vec![b'a'; MAX_BODY_BYTES + 1];
-        let err = verify(KEY, "POST", "/v1/jobs", &body, None).unwrap_err();
-        assert_eq!(err.status(), 413);
+        assert!(verify(KEY, "POST", "/v1/jobs", body, header(&sig)));
     }
 
     // Precies de grens mag nog: een off-by-one daar weigert de grootste
     // legitieme jobspec.
     #[test]
-    fn require_hmac_body_at_the_cap() {
-        let body = std::vec![b'a'; MAX_BODY_BYTES];
-        let sig = signed(KEY, "POST", "/v1/jobs", &body);
-        assert_eq!(verify(KEY, "POST", "/v1/jobs", &body, header(&sig)), Ok(()));
-    }
-
-    #[test]
     fn require_hmac_missing_signature() {
-        let err = verify(KEY, "GET", "/v1/jobs", b"", None).unwrap_err();
-        assert_eq!(err, Rejection::Unauthorized);
-        assert_eq!(err.status(), 401);
+        assert!(!verify(KEY, "GET", "/v1/jobs", b"", None));
     }
 
     #[test]
     fn require_hmac_wrong_key() {
         let sig = signed(b"wrongkey", "GET", "/v1/jobs", b"");
-        assert_eq!(
-            verify(KEY, "GET", "/v1/jobs", b"", header(&sig)),
-            Err(Rejection::Unauthorized)
-        );
+        assert!(!verify(KEY, "GET", "/v1/jobs", b"", header(&sig)));
     }
 
     #[test]
     fn require_hmac_tampered_path() {
         // Getekend voor /v1/jobs, afgespeeld tegen een destructief endpoint.
         let sig = signed(KEY, "GET", "/v1/jobs", b"");
-        assert_eq!(
-            verify(KEY, "DELETE", "/v1/agents/node-1", b"", header(&sig)),
-            Err(Rejection::Unauthorized)
-        );
+        assert!(!verify(
+            KEY,
+            "DELETE",
+            "/v1/agents/node-1",
+            b"",
+            header(&sig)
+        ));
     }
 
     #[test]
     fn require_hmac_tampered_body() {
         let sig = signed(KEY, "POST", "/v1/jobs", br#"{"count":1}"#);
-        assert_eq!(
-            verify(KEY, "POST", "/v1/jobs", br#"{"count":9999}"#, header(&sig)),
-            Err(Rejection::Unauthorized)
-        );
+        assert!(!verify(
+            KEY,
+            "POST",
+            "/v1/jobs",
+            br#"{"count":9999}"#,
+            header(&sig)
+        ));
     }
 
     // De query zit bewust niet in de handtekening, en een lege sleutel

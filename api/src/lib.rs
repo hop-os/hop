@@ -229,20 +229,14 @@ pub type Result<T = (), E = Error> = core::result::Result<T, E>;
 
 /// Toetst de HMAC-handtekening; `Some(antwoord)` als het verzoek geweigerd wordt.
 pub(crate) fn check_auth(key: &[u8], req: &Request) -> Option<Response> {
-    match auth::verify(
+    let ok = auth::verify(
         key,
         req.method.as_str(),
         &req.path,
         &req.body,
         req.header(auth::AUTH_HEADER),
-    ) {
-        Ok(()) => None,
-        Err(e) => {
-            let mut msg = String::new();
-            let _ = fmt::write(&mut msg, format_args!("{e}"));
-            Some(Response::error(e.status(), &msg))
-        }
-    }
+    );
+    (!ok).then(|| Response::error(401, "unauthorized"))
 }
 
 /// Bouwt een JSON-object uit (sleutel, waarde)-paren; `None` zonder geheugen.

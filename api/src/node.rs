@@ -14,11 +14,8 @@ use types::{Job, Nanos};
 use crate::routes::{Lookup, Routes, value};
 use crate::{Method, Request, Response, check_auth, reply, s};
 
-/// Hoe groot een body is die de proxy naar de leader doorgeeft.
-///
-/// De proxy moet de body lezen voordat hij hem doorgeeft, en een onbegrensde
-/// lees op een route die nog niet geauthenticeerd is, is een geheugen-DoS
-/// vóór de toets. Zelfde maat als in Go (`proxyMaxBody`, 8 MiB).
+/// Het grootste antwoord dat een doorgifte van een andere node leest (de
+/// leader, een agent). Een verzoek begrenst de HTTP-server al, op 1 MiB.
 pub const PROXY_MAX_BODY: usize = 8 << 20;
 
 /// Welke logstroom.
@@ -351,9 +348,6 @@ fn proxy(agent: &Agent, req: &Request) -> (Response, Effect) {
     let leader = agent.leader_addr();
     if leader.is_empty() {
         return (Response::error(503, "no leader available"), Effect::None);
-    }
-    if req.body.len() > PROXY_MAX_BODY {
-        return (Response::error(413, "request body too large"), Effect::None);
     }
     let stream = req.path == "/v1/events"
         || (req.path.starts_with("/v1/agents/") && req.path.contains("/logs/"));
