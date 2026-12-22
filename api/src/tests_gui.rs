@@ -264,6 +264,7 @@ impl Cluster for OneJob {
     fn state_time(&self) -> types::Time {
         types::Time(T0)
     }
+    fn retry(&mut self, _: &str, _: &str) {}
     fn mark_unplaced(&mut self, _: &str, _: &str) {}
     fn notify(&mut self, _: &str) {}
 }
@@ -322,7 +323,7 @@ fn every_dashboard_route_exists_on_the_agent_with_cors() {
     for c in &list {
         let mut a = node_agent();
         let req = browser(c);
-        let (r, e) = api.handle(&mut a, T0, None, &req);
+        let (r, e) = api.handle(&mut a, T0, &req);
         let what = alloc::format!("{} {}", c.method.as_str(), c.path);
         assert!(
             !matches!(r.status, 401 | 404 | 405),
@@ -347,7 +348,7 @@ fn every_dashboard_route_exists_on_the_agent_with_cors() {
             "Access-Control-Request-Method".to_string(),
             c.method.as_str().to_string(),
         ));
-        let (p, pe) = api.handle(&mut a, T0, None, &pre);
+        let (p, pe) = api.handle(&mut a, T0, &pre);
         assert_eq!((p.status, pe), (200, Effect::None), "preflight {what}");
         let allowed = p.header("Access-Control-Allow-Methods").unwrap_or("");
         assert!(
@@ -435,7 +436,7 @@ fn the_fields_app_js_reads_are_in_the_answers() {
         method: Method::Get,
         path: "/capacity".into(),
     };
-    let (r, _) = NodeApi::new(KEY, false).handle(&mut a, T0, None, &browser(&c));
+    let (r, _) = NodeApi::new(KEY, false).handle(&mut a, T0, &browser(&c));
     let v = r.json_body().unwrap();
     let want = fields(&src, "cap");
     assert!(!want.is_empty(), "no cap.<field> in app.js");

@@ -154,7 +154,7 @@ fn table() -> String {
                 a.set_leader_addr("10.0.0.1:9080");
                 let api = NodeApi::new(key.as_bytes(), true);
                 let req = Request::new(m, path, BODY.as_bytes());
-                let (r, e) = api.handle(&mut a, T0, None, &req);
+                let (r, e) = api.handle(&mut a, T0, &req);
                 out.push_str(&line(
                     &alloc::format!("node[{key}]"),
                     m,

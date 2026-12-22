@@ -450,18 +450,16 @@ impl<S: SystemApi + agent::Store, I: Images> Node<S, I> {
         let Some(c) = self.cluster.as_mut() else {
             return;
         };
-        c.relay.refuse(now, agent, job, reply);
+        c.relay.refuse(agent, job, reply);
         if !c.live {
             return;
         }
         self.lines.push(format!(
             "hop: agent {agent} refused job {job} ({reply:?}); placing it elsewhere HOP_RELAY_REFUSED"
         ));
-        let pool = self.runner.pool_largest();
         let mut net = Local {
             agent: &mut self.agent,
             now,
-            pool_largest: pool,
             relay: Some(&mut c.relay),
         };
         if let Err(e) = self.leader.mark_unplaced(agent, job, &mut net) {
@@ -608,11 +606,9 @@ impl<S: SystemApi + agent::Store, I: Images> Node<S, I> {
         for (name, n) in self.agent.placed_task_counts() {
             let _ = placed.insert(name, u32::try_from(n).unwrap_or(u32::MAX));
         }
-        let pool = self.runner.pool_largest();
         let mut net = Local {
             agent: &mut self.agent,
             now,
-            pool_largest: pool,
             relay: self.cluster.as_mut().map(Cluster::relay_mut),
         };
         match self.leader.register_agent(me, placed, Time(now), &mut net) {
@@ -711,11 +707,9 @@ impl<S: SystemApi + agent::Store, I: Images> Node<S, I> {
             return;
         }
         let n = jobs.len();
-        let pool = self.runner.pool_largest();
         let mut net = Local {
             agent: &mut self.agent,
             now,
-            pool_largest: pool,
             relay: self.cluster.as_mut().map(Cluster::relay_mut),
         };
         match self.leader.seed_init_jobs(jobs, &mut net) {

@@ -32,8 +32,23 @@ pub(crate) struct Entry {
     pub(crate) restart_at: Option<Nanos>,
     /// Of dit de eerste start van de taak is (niet een vervanging na een crash).
     pub(crate) first_start: bool,
+    /// Hoe vaak de kern hem weigerde te plaatsen: telt mee voor de wachttijd,
+    /// niet voor `max_restarts`.
+    pub(crate) refused: i64,
     /// Of de runner hem op dit moment start.
     pub(crate) starting: bool,
+}
+
+/// De backoff van een job die de kern weigerde te plaatsen: zijn taak ging
+/// terug naar de leader, en zijn teller wacht hier op de volgende poging.
+#[derive(Clone, Copy, Debug)]
+struct Wait {
+    /// De herstarts van de taak (`restart_count`); de volgende taak erft ze.
+    count: i64,
+    /// De weigeringen ([`Entry::refused`]); de volgende taak erft ze ook.
+    refused: i64,
+    /// Tot wanneer deze node hem niet neemt; `None` als de wachttijd om is.
+    until: Option<Nanos>,
 }
 
 /// De capaciteit van de node zoals `/capacity` hem meldt.
@@ -70,6 +85,8 @@ pub struct Agent {
     out: Vec<Action>,
     /// De jobs die al een [`Action::Refused`] kregen en sindsdien niet pasten.
     refused: BTreeSet<String>,
+    /// De jobs die de kern hier weigerde te plaatsen ([`Agent::unplaceable`]).
+    waits: BTreeMap<String, Wait>,
     next_monitor: Nanos,
     shutting_down: bool,
 }
@@ -88,6 +105,7 @@ impl Agent {
             ids,
             out: Vec::new(),
             refused: BTreeSet::new(),
+            waits: BTreeMap::new(),
             next_monitor: 0,
             shutting_down: false,
         }
@@ -144,6 +162,21 @@ impl Agent {
                 e.restart_at = None;
             }
             self.restart_fire(now, &id);
+        }
+        let again: Vec<String> = self
+            .waits
+            .iter_mut()
+            .filter(|(_, w)| w.until.is_some_and(|t| t <= now))
+            .map(|(job, w)| {
+                w.until = None;
+                job.clone()
+            })
+            .collect();
+        for job in again {
+            self.push(Action::Notify {
+                job,
+                event: Event::Retry,
+            });
         }
         if now >= self.next_monitor {
             self.next_monitor = now.saturating_add(self.settings.monitor_interval());
@@ -317,15 +350,9 @@ impl Agent {
     /// node zonder ruimte; daarvoor werd zo'n update via preemptie over een
     /// búúrman uitgevochten (gemeten 01-08, welcome-update offerde cloudflared).
     ///
-    /// `pool_largest` is de grootste partitie die de HopOS-node nog in één stuk
-    /// kan plaatsen, als de runner dat weet.
-    pub fn run(
-        &mut self,
-        now: Nanos,
-        mut job: Job,
-        replace: bool,
-        pool_largest: Option<u64>,
-    ) -> Result<String> {
+    /// Een job die de kern hier net weigerde, wacht zijn backoff uit
+    /// ([`Error::Waiting`]); een andere spec is een andere job en begint vers.
+    pub fn run(&mut self, now: Nanos, mut job: Job, replace: bool) -> Result<String> {
         // Affinity vóór capaciteit: de leader blijft dom.
         if !self.matches_affinity(&job.affinity) {
             return Err(Error::AffinityMismatch);
@@ -342,13 +369,29 @@ impl Agent {
         if !self.jobs.contains_key(&job.name) && self.jobs.len() >= MAX_JOBS {
             return Err(Error::TooManyJobs);
         }
-        if let Err(why) = self.admit(&job, replace, pool_largest) {
+        if self.changed(&job) {
+            self.waits.remove(&job.name);
+        }
+        if self
+            .waits
+            .get(&job.name)
+            .is_some_and(|w| w.until.is_some_and(|t| t > now))
+        {
+            return Err(Error::Waiting);
+        }
+        if let Err(why) = self.admit(&job, replace) {
             self.refuse(&job.name, why);
             return Err(Error::NoCapacity);
         }
         self.refused.remove(&job.name);
 
-        let task = self.new_task(now, &job)?;
+        let mut task = self.new_task(now, &job)?;
+        // De tellers lopen door waar de vorige poging ze liet.
+        let mut refusals = 0;
+        if let Some(w) = self.waits.remove(&job.name) {
+            task.restart_count = w.count;
+            refusals = w.refused;
+        }
         let id = task.id.clone();
         if replace {
             // De voorgangers gaan eerst weg: hun core en partitie moeten vrij zijn
@@ -365,9 +408,21 @@ impl Agent {
         }
         self.keep_rollout_flag(&mut job);
         self.jobs.insert(job.name.clone(), job);
-        self.insert_entry(task, true);
+        self.insert_entry(task, true, refusals);
         self.begin_start(now, &id);
         Ok(id)
+    }
+
+    /// Of `job` een andere spec heeft dan de vorige keer; de prioriteit en de
+    /// uitrolvlag zijn van de leader en tellen niet.
+    fn changed(&self, job: &Job) -> bool {
+        self.waits.contains_key(&job.name)
+            && self.jobs.get(&job.name).is_none_or(|old| {
+                let mut old = old.clone();
+                old.priority = job.priority;
+                old.deploying = job.deploying;
+                old != *job
+            })
     }
 
     /// Eén [`Action::Refused`] per job, tot hij weer past of weg is: de
@@ -387,12 +442,13 @@ impl Agent {
     }
 
     /// Toetst of `job` erbij past; zie [`Agent::run`]. De fout zegt wat er op is.
-    fn admit(
-        &self,
-        job: &Job,
-        replace: bool,
-        pool_largest: Option<u64>,
-    ) -> core::result::Result<(), &'static str> {
+    ///
+    /// Een som is geen gat: op een pool van meerdere regio's kunnen de bytes
+    /// vrij zijn zonder dat één stuk groot genoeg is (GEMETEN 19-08 op een
+    /// LicheeRV: een job van 36 MB elke vijf seconden aangenomen en geweigerd;
+    /// de node viel drie keer om). Dat weet alleen de kern, en een weigering
+    /// van de kern wacht zijn backoff uit ([`Agent::unplaceable`]).
+    fn admit(&self, job: &Job, replace: bool) -> core::result::Result<(), &'static str> {
         let exclude = replace.then_some(job.name.as_str());
         let (used_cpu, used_mem) = self.resource_usage_excluding(exclude);
         let group = job
@@ -423,18 +479,6 @@ impl Agent {
         if job.memory_limit > 0 && used_mem.saturating_add(job.memory_limit) > mem_cap {
             return Err("memory");
         }
-        // Een som is geen gat. Op een pool van meerdere regio's kunnen de bytes
-        // vrij zijn zonder dat één stuk groot genoeg is (GEMETEN 19-08 op een
-        // LicheeRV: 60 MB vrij in gaten van 28 en 32, een job van 36 MB elke vijf
-        // seconden aangenomen en geweigerd; de node viel drie keer om). Niet bij
-        // een vervanging: daar houdt de voorganger zijn partitie nog vast.
-        if job.memory_limit > 0
-            && !replace
-            && job.driver == Some(Driver::Hop)
-            && pool_largest.is_some_and(|l| l > 0 && job.memory_limit > l)
-        {
-            return Err("partition");
-        }
         Ok(())
     }
 
@@ -464,7 +508,7 @@ impl Agent {
         })
     }
 
-    fn insert_entry(&mut self, task: Task, first_start: bool) {
+    fn insert_entry(&mut self, task: Task, first_start: bool, refused: i64) {
         self.tasks.insert(
             task.id.clone(),
             Entry {
@@ -472,6 +516,7 @@ impl Agent {
                 check: Check::default(),
                 restart_at: None,
                 first_start,
+                refused,
                 starting: false,
             },
         );
@@ -529,7 +574,7 @@ impl Agent {
             e.starting = false;
         }
         match result {
-            Err(StartError::NoCapacity) => self.release_unplaceable(id),
+            Err(StartError::NoCapacity) => self.unplaceable(now, id),
             Err(StartError::Failed) => self.start_failed(now, id),
             Ok(ok) => self.started(now, id, driver, ok),
         }
@@ -575,18 +620,36 @@ impl Agent {
 
     /// Een taak die de node aannam maar niet kan PLAATSEN, gaat terug naar de leader.
     ///
-    /// Geen crash, dus herstarten is precies fout: elke poging haalt het image
-    /// opnieuw en faalt weer, en die churn verhongert de taken die wél draaien
-    /// (gemeten 26-07: één onplaatsbare app hield een hele node met 3 cores bezig).
-    /// Het record weghalen herstelt ook de boekhouding, en dat stopt de storm:
-    /// de volgende poging weigert de toelating vooraf (503).
-    fn release_unplaceable(&mut self, id: &str) {
-        if let Some(e) = self.forget(id) {
-            self.push(Action::Notify {
-                job: e.task.job_name,
-                event: Event::Unplaceable,
-            });
+    /// De taak weg geeft de reservering vrij (een buurman die wel past, hoeft
+    /// niet te wachten) en de leader kan meteen een andere node proberen. Hier
+    /// wacht de job de backoff van elke val uit ([`Agent::next_try`]) en belt
+    /// de node daarna de leader ([`Event::Retry`]). Zonder die wacht haalde
+    /// elke poging het image opnieuw en faalde weer, en die churn verhongerde
+    /// de taken die wél draaien (gemeten 26-07 en 19-08).
+    ///
+    /// Een weigering kost geen `max_restarts`: er draaide niets dat herstart,
+    /// en een job die op ruimte wacht, geeft niet op.
+    fn unplaceable(&mut self, now: Nanos, id: &str) {
+        let Some(e) = self.forget(id) else {
+            return;
+        };
+        let name = e.task.job_name;
+        if self.jobs.contains_key(&name) {
+            let (count, refused) = (e.task.restart_count, e.refused.saturating_add(1));
+            let until = Some(self.next_try(now, count.saturating_add(refused)));
+            self.waits.insert(
+                name.clone(),
+                Wait {
+                    count,
+                    refused,
+                    until,
+                },
+            );
         }
+        self.push(Action::Notify {
+            job: name,
+            event: Event::Unplaceable,
+        });
     }
 
     fn start_failed(&mut self, now: Nanos, id: &str) {
@@ -634,7 +697,6 @@ impl Agent {
         } else {
             DEFAULT_RESTART_WINDOW
         };
-        let rand = self.ids.next_u64();
         let Some(e) = self.tasks.get_mut(id) else {
             return;
         };
@@ -642,6 +704,7 @@ impl Agent {
         // mag zijn eigen teller nooit terugzetten.
         if ran && !e.task.started_at.is_zero() && Time(now).since(e.task.started_at) > window {
             e.task.restart_count = 0;
+            e.refused = 0;
         }
         e.task.last_failed_at = Time(now);
         let count = e.task.restart_count;
@@ -651,13 +714,23 @@ impl Agent {
             e.restart_at = None;
             return;
         }
-        if count > 0 {
-            let at = now.saturating_add(health::restart_delay(count, rand));
+        let fails = count.saturating_add(e.refused);
+        if fails == 0 {
+            return self.restart_fire(now, id);
+        }
+        let at = self.next_try(now, fails);
+        if let Some(e) = self.tasks.get_mut(id) {
             e.task.next_restart_at = Time(at);
             e.restart_at = Some(at);
-            return;
         }
-        self.restart_fire(now, id);
+    }
+
+    /// Wanneer een taak na zijn `fails`-de val weer mag: de ene timer, voor een
+    /// crash, een mislukte start, een mislukte controle en een weigering van
+    /// de kern ([`health::restart_delay`]).
+    fn next_try(&mut self, now: Nanos, fails: i64) -> Nanos {
+        let rand = self.ids.next_u64();
+        now.saturating_add(health::restart_delay(fails, rand))
     }
 
     /// Vervangt een taak door een verse poging: atomisch, zonder gat in de reservering.
@@ -680,6 +753,7 @@ impl Agent {
             return;
         }
         let (count, last_failed) = (old.task.restart_count, old.task.last_failed_at);
+        let refused = old.refused;
         let job = match job.try_clone() {
             Ok(j) => j,
             Err(_) => return,
@@ -691,7 +765,7 @@ impl Agent {
         replacement.last_failed_at = last_failed;
         let new_id = replacement.id.clone();
         self.forget(id);
-        self.insert_entry(replacement, false);
+        self.insert_entry(replacement, false, refused);
         self.begin_start(now, &new_id);
     }
 
@@ -871,6 +945,7 @@ impl Agent {
     pub fn delete_job(&mut self, now: Nanos, name: &str) -> usize {
         self.jobs.remove(name);
         self.refused.remove(name);
+        self.waits.remove(name);
         // De klok mee: zonder deze bump geldt een sync-payload van vóór deze
         // delete nog als nieuwer en importeert hij de job opnieuw (15-07).
         self.state_time = Time(now);
@@ -1038,7 +1113,7 @@ impl Agent {
             if self.tasks.len() >= MAX_TASKS {
                 break;
             }
-            self.insert_entry(t, false);
+            self.insert_entry(t, false, 0);
         }
     }
 
@@ -1052,7 +1127,7 @@ impl Agent {
     /// Zet een taak rechtstreeks in de staat (tests: de Go-tests schreven `s.tasks`).
     #[cfg(test)]
     pub(crate) fn insert_task(&mut self, task: Task) {
-        self.insert_entry(task, false);
+        self.insert_entry(task, false, 0);
     }
 
     /// Een taak om te muteren (tests).

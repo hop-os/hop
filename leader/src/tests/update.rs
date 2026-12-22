@@ -221,6 +221,34 @@ fn mark_unplaced_boekt_af_en_reconcilet() {
     assert_eq!(placed_total(&l, "cloudflared"), 1);
 }
 
+// Een job die de kern op de ene node weigerde (429: zijn wachttijd loopt daar)
+// gaat meteen naar een andere node, en kost nergens een buurman zijn plek. Is
+// er geen andere node, dan wacht hij tot de agent belt.
+#[test]
+fn a_refused_job_moves_at_once_and_evicts_nobody() {
+    let mut l = leader();
+    let mut net = FakeNet::new();
+    join(&mut l, &mut net, "node-1", NOW);
+    l.dispatch_job(job_prio("buur", 1, 5), &mut net).unwrap();
+    l.dispatch_job(job_prio("groot", 1, 0), &mut net).unwrap();
+    // De agent gaf hem terug en weigert hem voorlopig.
+    net.get("node-1").tasks.retain(|t| t.job_name != "groot");
+    net.get("node-1").run_status = Some(429);
+    l.mark_unplaced("node-1", "groot", &mut net).unwrap();
+    assert_eq!(placed_total(&l, "groot"), 0);
+    assert!(net.get("node-1").stops.is_empty(), "de buurman is gestopt");
+    // De bel: hij mag weer, en past nu.
+    net.get("node-1").run_status = None;
+    l.retry("node-1", "groot", &mut net).unwrap();
+    assert_eq!(net.get("node-1").tasks_for_job("groot"), 1);
+    // Weer geweigerd, en nu staat er een tweede node.
+    net.get("node-1").tasks.retain(|t| t.job_name != "groot");
+    net.get("node-1").run_status = Some(429);
+    join(&mut l, &mut net, "node-2", NOW);
+    l.mark_unplaced("node-1", "groot", &mut net).unwrap();
+    assert_eq!(net.get("node-2").tasks_for_job("groot"), 1);
+}
+
 // ---- deploying_test.go ----
 
 // De vlag zegt de waarheid over een uitrol: een gewone dispatch is er geen,

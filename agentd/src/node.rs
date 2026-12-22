@@ -272,7 +272,7 @@ impl Node {
         match port {
             Port::Leader => self.leader_reply(req, now),
             Port::Agent => {
-                let (resp, effect) = self.node_api.handle(&mut self.agent, now, None, req);
+                let (resp, effect) = self.node_api.handle(&mut self.agent, now, req);
                 self.effect(resp, effect, req, now)
             }
         }

@@ -24,7 +24,6 @@ use crate::relay::Relay;
 pub(crate) struct Local<'a> {
     pub(crate) agent: &'a mut Node,
     pub(crate) now: Nanos,
-    pub(crate) pool_largest: Option<u64>,
     /// De boeken van de agents op andere nodes; `None` standalone.
     pub(crate) relay: Option<&'a mut Relay>,
 }
@@ -40,19 +39,20 @@ impl Transport for Local<'_> {
     fn run(&mut self, agent: &Agent, job: &Job, replace: bool) -> RunReply {
         if !self.ours(agent) {
             return match self.relay.as_deref_mut() {
-                Some(r) => r.run(self.now, agent, job, replace),
+                Some(r) => r.run(agent, job, replace),
                 None => RunReply::Unreachable,
             };
         }
         let Ok(job) = job.try_clone() else {
             return RunReply::Rejected(500);
         };
-        match self.agent.run(self.now, job, replace, self.pool_largest) {
+        match self.agent.run(self.now, job, replace) {
             Ok(_) => RunReply::Accepted,
             Err(AgentError::AffinityMismatch) => RunReply::AffinityMismatch,
             Err(AgentError::NoCapacity | AgentError::TooManyTasks | AgentError::TooManyJobs) => {
                 RunReply::NoCapacity
             }
+            Err(AgentError::Waiting) => RunReply::Rejected(429),
             Err(_) => RunReply::Rejected(500),
         }
     }
@@ -81,6 +81,12 @@ impl Transport for Local<'_> {
             self.agent.delete_job(self.now, job);
         } else if let Some(r) = self.relay.as_deref_mut() {
             r.delete_job(agent, job);
+        }
+    }
+
+    fn again(&mut self, agent: &str, job: &str) {
+        if let Some(r) = self.relay.as_deref_mut() {
+            r.forget(agent, job);
         }
     }
 

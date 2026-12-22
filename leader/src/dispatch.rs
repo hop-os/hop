@@ -219,7 +219,8 @@ impl<S: JobStore> Leader<S> {
 
     /// Boekt een hand-back af: de agent verwijderde de taak omdat hij daar nu
     /// niet past (geen vrije core, geen passende partitie). Dan meteen
-    /// reconcilen; misschien past hij elders. Zonder deze afboeking bleef
+    /// reconcilen; misschien past hij elders. Die agent zelf weigert hem tot
+    /// zijn wachttijd om is, en belt dan ([`Leader::retry`]). Zonder deze afboeking bleef
     /// `placed` voorgoed op 1 staan.
     pub fn mark_unplaced(
         &mut self,
@@ -228,6 +229,13 @@ impl<S: JobStore> Leader<S> {
         net: &mut impl Transport,
     ) -> Result {
         self.untrack_one(agent_id, name);
+        self.reconcile_jobs(net)
+    }
+
+    /// De wachttijd van een geweigerde job is op agent `agent_id` om: opnieuw
+    /// reconcilen, zodat hij het daar (of elders) weer probeert.
+    pub fn retry(&mut self, agent_id: &str, name: &str, net: &mut impl Transport) -> Result {
+        net.again(agent_id, name);
         self.reconcile_jobs(net)
     }
 

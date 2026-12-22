@@ -320,11 +320,9 @@ impl<S: SystemApi + Store, I: Images> Node<S, I> {
         for (name, n) in self.agent.placed_task_counts() {
             placed.insert(name, u32::try_from(n).unwrap_or(u32::MAX))?;
         }
-        let pool = self.runner.pool_largest();
         let mut net = Local {
             agent: &mut self.agent,
             now,
-            pool_largest: pool,
             relay: self.cluster.as_mut().map(Cluster::relay_mut),
         };
         self.leader.register_agent(me, placed, Time(now), &mut net)
@@ -601,11 +599,9 @@ impl<S: SystemApi + Store, I: Images> Node<S, I> {
             return Ok(0);
         }
         let names: Vec<String> = jobs.iter().map(|j| j.name.clone()).collect();
-        let pool = self.runner.pool_largest();
         let mut net = Local {
             agent: &mut self.agent,
             now,
-            pool_largest: pool,
             relay: self.cluster.as_mut().map(Cluster::relay_mut),
         };
         self.leader
@@ -680,8 +676,7 @@ impl<S: SystemApi + Store, I: Images> Node<S, I> {
         let mut routed = match port {
             Port::Leader => self.leader_reply(req, now),
             Port::Agent => {
-                let pool = self.runner.pool_largest();
-                let (resp, effect) = self.node_api.handle(&mut self.agent, now, pool, req);
+                let (resp, effect) = self.node_api.handle(&mut self.agent, now, req);
                 // FLIP: de kern-flip wacht op download en kern, dus hier en
                 // niet in het synchrone `effect` (crate::flip).
                 if let Effect::Flip { url, sha256 } = &effect {
@@ -782,11 +777,9 @@ impl<S: SystemApi + Store, I: Images> Node<S, I> {
 
     /// Een verzoek aan de leader, met de eigen agent als transport.
     fn leader_handle(&mut self, req: &Request, now: Nanos) -> (Response, LeaderEffect) {
-        let pool = self.runner.pool_largest();
         let mut net = Local {
             agent: &mut self.agent,
             now,
-            pool_largest: pool,
             relay: self.cluster.as_mut().map(Cluster::relay_mut),
         };
         let mut cluster =
@@ -858,8 +851,7 @@ impl<S: SystemApi + Store, I: Images> Node<S, I> {
                         String::from_utf8_lossy(&sig).into_owned(),
                     ));
                 }
-                let pool = self.runner.pool_largest();
-                let (resp, effect) = self.node_api.handle(&mut self.agent, now, pool, &inner);
+                let (resp, effect) = self.node_api.handle(&mut self.agent, now, &inner);
                 self.effect(resp, effect, &inner, now)
             }
             LeaderEffect::Events => Routed::Reply(self.admit(Reply::Stream {
@@ -1000,11 +992,9 @@ impl<S: SystemApi + Store, I: Images> Node<S, I> {
         if leads && now >= self.next_leader_tick {
             self.next_leader_tick = now.saturating_add(LEADER_TICK);
             self.refresh_remote_tasks();
-            let pool = self.runner.pool_largest();
             let mut net = Local {
                 agent: &mut self.agent,
                 now,
-                pool_largest: pool,
                 relay: self.cluster.as_mut().map(Cluster::relay_mut),
             };
             if let Err(e) = self.leader.tick(Time(now), &mut net) {
@@ -1087,16 +1077,18 @@ impl<S: SystemApi + Store, I: Images> Node<S, I> {
             self.notify_leader(job, event);
             return;
         }
-        if event == Event::Unplaceable {
-            let pool = self.runner.pool_largest();
+        if matches!(event, Event::Unplaceable | Event::Retry) {
             let mut net = Local {
                 agent: &mut self.agent,
                 now,
-                pool_largest: pool,
                 relay: self.cluster.as_mut().map(Cluster::relay_mut),
             };
             let id = String::from(net.agent.id());
-            let _ = self.leader.mark_unplaced(&id, job, &mut net);
+            let _ = if event == Event::Retry {
+                self.leader.retry(&id, job, &mut net)
+            } else {
+                self.leader.mark_unplaced(&id, job, &mut net)
+            };
         }
         // In de rij van `/v1/events` mét het event, zoals een notify over
         // de API (LeaderCluster::with_events); de leader zelf onthoudt alleen

@@ -94,6 +94,9 @@ pub enum Error {
     AffinityMismatch,
     /// De node heeft de ruimte niet (503).
     NoCapacity,
+    /// De kern weigerde de job hier net te plaatsen; zijn wachttijd loopt nog
+    /// (429). Geen "vol" (503): dan verdrong de leader er een buurman voor.
+    Waiting,
     /// [`MAX_TASKS`] bereikt.
     TooManyTasks,
     /// [`MAX_JOBS`] bereikt.
@@ -117,6 +120,7 @@ impl fmt::Display for Error {
         match self {
             Error::AffinityMismatch => f.write_str("affinity mismatch"),
             Error::NoCapacity => f.write_str("insufficient capacity"),
+            Error::Waiting => f.write_str("refused by the kernel; waiting before the next try"),
             Error::TooManyTasks => write!(f, "node holds the maximum of {MAX_TASKS} tasks"),
             Error::TooManyJobs => write!(f, "node knows the maximum of {MAX_JOBS} jobs"),
             Error::NoArtifact => f.write_str("no matching artifact for this node's attributes"),

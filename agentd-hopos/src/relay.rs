@@ -10,9 +10,8 @@
 //! voor een agent op een andere node uit deze [`Relay`], en voert de
 //! dispatch-taak ([`dispatch_task`]) de echte aanroep daarna uit:
 //!
-//! - `run`: het laatst geleerde antwoord van die agent op die job, als dat
-//!   een weigering was die nog vers is ([`REFUSAL_TTL`]); anders "aangenomen"
-//!   en de `POST /run` in de rij. Weigert de agent alsnog (vol, affinity,
+//! - `run`: "aangenomen" en de `POST /run` in de rij, of de weigering die
+//!   die agent deze leader-tik al gaf. Weigert de agent alsnog (vol, affinity,
 //!   onbereikbaar), dan boekt de eigenaar de plaatsing af
 //!   (`Leader::mark_unplaced`, dezelfde weg als een hand-back van een agent)
 //!   en onthoudt hij de weigering, zodat de reconcile die daarop volgt een
@@ -35,18 +34,12 @@ use core::time::Duration;
 use leader::RunReply;
 use sync::Full;
 use types::json;
-use types::time::SECOND;
-use types::{Agent, Job, Nanos, Task};
+use types::{Agent, Job, Task};
 
 use crate::client::Client;
 use crate::fetch::{Connect, Resolve};
 use crate::link::signed;
 use crate::mail::{DispatchQueue, Inbox, Mail, Nap, Remote, deliver};
-
-/// Hoe lang een weigering van een agent geldt: daarna mag de leader het
-/// weer proberen (er kwam ruimte vrij, de agent kwam terug). Drie
-/// leader-tikken: de vangnet-reconcile draait elke derde.
-pub const REFUSAL_TTL: Nanos = 30 * SECOND;
 
 /// De termijn van `/run` en `/tasks` (Go: 5 s).
 pub const QUICK: Duration = Duration::from_secs(5);
@@ -63,8 +56,10 @@ pub const MAX_TASKS_BODY: usize = 8 << 20;
 pub struct Relay {
     /// De aanroepen die nog naar de dispatch-taak moeten.
     out: Vec<Remote>,
-    /// Weigeringen per (agent, job), met het moment waarop ze verlopen.
-    refused: BTreeMap<(String, String), (RunReply, Nanos)>,
+    /// De weigeringen per (agent, job) van deze leader-tik, zodat de
+    /// reconcile na een weigering een andere agent kiest. Geen wachttijd: die
+    /// loopt bij de agent zelf (`agent::Agent`), en de volgende tik begint leeg.
+    refused: BTreeMap<(String, String), RunReply>,
     /// De laatste takenlijst per agent.
     tasks: BTreeMap<String, Vec<Task>>,
     /// Agents waarvan een takenlijst onderweg is: één tegelijk per agent.
@@ -88,13 +83,10 @@ impl Relay {
     }
 
     /// `POST /run` bij een andere agent, zoals de leader hem vraagt.
-    pub fn run(&mut self, now: Nanos, agent: &Agent, job: &Job, replace: bool) -> RunReply {
+    pub fn run(&mut self, agent: &Agent, job: &Job, replace: bool) -> RunReply {
         let key = (agent.id.clone(), job.name.clone());
-        if let Some(&(reply, until)) = self.refused.get(&key) {
-            if now < until {
-                return reply;
-            }
-            self.refused.remove(&key);
+        if let Some(&reply) = self.refused.get(&key) {
+            return reply;
         }
         let Ok(body) = job.to_json() else {
             return RunReply::Rejected(500);
@@ -144,7 +136,8 @@ impl Relay {
         Some(out)
     }
 
-    /// Vraagt de takenlijst van elke agent in `agents` opnieuw (één uitstaand per agent).
+    /// Elke leader-tik: vergeet de weigeringen, en vraag de takenlijst van
+    /// elke agent in `agents` opnieuw (één uitstaand per agent).
     pub fn refresh<'a>(&mut self, agents: impl Iterator<Item = &'a Agent>) {
         let mut seen = BTreeSet::new();
         for a in agents {
@@ -160,7 +153,7 @@ impl Relay {
         }
         // Een agent die de leader niet meer kent, heeft geen lijst meer.
         self.tasks.retain(|id, _| seen.contains(id));
-        self.refused.retain(|(id, _), _| seen.contains(id));
+        self.refused.clear();
     }
 
     /// Verwerkt een takenlijst van de dispatch-taak.
@@ -176,11 +169,17 @@ impl Relay {
         }
     }
 
-    /// Onthoudt een weigering van `agent` voor `job`, tot `now + REFUSAL_TTL`.
-    pub fn refuse(&mut self, now: Nanos, agent: &str, job: &str, reply: RunReply) {
-        let until = now.saturating_add(REFUSAL_TTL);
+    /// Onthoudt een weigering van `agent` voor `job`, tot de volgende leader-tik.
+    pub fn refuse(&mut self, agent: &str, job: &str, reply: RunReply) {
         self.refused
-            .insert((String::from(agent), String::from(job)), (reply, until));
+            .insert((String::from(agent), String::from(job)), reply);
+    }
+
+    /// Vergeet de weigering van `agent` voor `job`: hij belde dat hij hem weer
+    /// wil proberen.
+    pub fn forget(&mut self, agent: &str, job: &str) {
+        self.refused
+            .remove(&(String::from(agent), String::from(job)));
     }
 
     /// Geeft de aanroepen voor de dispatch-taak af.

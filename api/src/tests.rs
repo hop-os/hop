@@ -31,7 +31,7 @@ fn node() -> NodeApi {
 }
 
 fn call(a: &mut Agent, method: Method, target: &str, body: &str) -> (Response, Effect) {
-    node().handle(a, T0, None, &Request::new(method, target, body.as_bytes()))
+    node().handle(a, T0, &Request::new(method, target, body.as_bytes()))
 }
 
 fn body(r: &Response) -> types::json::Value {
@@ -322,16 +322,16 @@ fn handle_flip() {
     let req = |b: &str| Request::new(Method::Post, "/flip", b.as_bytes());
     let sum = "a".repeat(64);
     let good = alloc::format!(r#"{{"url":"https://x/k.bin","sha256":"{sum}"}}"#);
-    assert_eq!(off.handle(&mut a, T0, None, &req(&good)).0.status, 501);
+    assert_eq!(off.handle(&mut a, T0, &req(&good)).0.status, 501);
     let on = NodeApi::new(b"", true);
-    assert_eq!(on.handle(&mut a, T0, None, &req("{x")).0.status, 400);
+    assert_eq!(on.handle(&mut a, T0, &req("{x")).0.status, 400);
     assert_eq!(
-        on.handle(&mut a, T0, None, &req(r#"{"url":"x","sha256":""}"#))
+        on.handle(&mut a, T0, &req(r#"{"url":"x","sha256":""}"#))
             .0
             .status,
         400
     );
-    let (r, e) = on.handle(&mut a, T0, None, &req(&good));
+    let (r, e) = on.handle(&mut a, T0, &req(&good));
     assert_eq!(r.status, 202);
     assert!(matches!(e, Effect::Flip { .. }));
 }
@@ -341,11 +341,11 @@ fn handle_restart() {
     let mut a = agent();
     let req = |b: &str| Request::new(Method::Post, "/restart", b.as_bytes());
     let off = NodeApi::new(b"", false);
-    assert_eq!(off.handle(&mut a, T0, None, &req("")).0.status, 501);
+    assert_eq!(off.handle(&mut a, T0, &req("")).0.status, 501);
     let on = NodeApi::new(b"", true);
     // Zonder body (of een leeg object): hetzelfde image.
     for same in ["", "  ", "{}"] {
-        let (r, e) = on.handle(&mut a, T0, None, &req(same));
+        let (r, e) = on.handle(&mut a, T0, &req(same));
         assert_eq!(r.status, 202, "{same:?}");
         assert_eq!(
             e,
@@ -357,7 +357,7 @@ fn handle_restart() {
     }
     let sum = "c".repeat(64);
     let good = alloc::format!(r#"{{"url":"https://x/agentd-hopos","sha256":"{sum}"}}"#);
-    let (r, e) = on.handle(&mut a, T0, None, &req(&good));
+    let (r, e) = on.handle(&mut a, T0, &req(&good));
     assert_eq!(r.status, 202);
     assert_eq!(
         e,
@@ -373,15 +373,15 @@ fn handle_restart() {
         r#"{"url":"https://x/h","sha256":"zz"}"#,
         r#"{"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}"#,
     ] {
-        let (r, e) = on.handle(&mut a, T0, None, &req(bad));
+        let (r, e) = on.handle(&mut a, T0, &req(bad));
         assert_eq!(r.status, 400, "{bad}");
         assert_eq!(e, Effect::None);
     }
     let get = Request::new(Method::Get, "/restart", b"");
-    assert_eq!(on.handle(&mut a, T0, None, &get).0.status, 405);
+    assert_eq!(on.handle(&mut a, T0, &get).0.status, 405);
     // Achter de HMAC, zoals /flip.
     let signed = NodeApi::new(b"secret", true);
-    assert_eq!(signed.handle(&mut a, T0, None, &req("")).0.status, 401);
+    assert_eq!(signed.handle(&mut a, T0, &req("")).0.status, 401);
 }
 
 #[test]
@@ -389,16 +389,16 @@ fn auth_rejects_unsigned_and_accepts_signed() {
     let mut a = agent();
     let api = NodeApi::new(b"secret", false);
     let mut req = Request::new(Method::Get, "/tasks", b"");
-    assert_eq!(api.handle(&mut a, T0, None, &req).0.status, 401);
+    assert_eq!(api.handle(&mut a, T0, &req).0.status, 401);
     let sig = auth::sign(b"secret", "GET", "/tasks", b"");
     req.headers.push((
         auth::AUTH_HEADER.into(),
         core::str::from_utf8(&sig).unwrap().into(),
     ));
-    assert_eq!(api.handle(&mut a, T0, None, &req).0.status, 200);
+    assert_eq!(api.handle(&mut a, T0, &req).0.status, 200);
     // /health blijft publiek.
     assert_eq!(
-        api.handle(&mut a, T0, None, &Request::new(Method::Get, "/health", b""))
+        api.handle(&mut a, T0, &Request::new(Method::Get, "/health", b""))
             .0
             .status,
         200
@@ -412,7 +412,7 @@ fn cors_preflight_and_private_network() {
         "Access-Control-Request-Private-Network".into(),
         "true".into(),
     ));
-    let (r, _) = node().handle(&mut agent(), T0, None, &req);
+    let (r, _) = node().handle(&mut agent(), T0, &req);
     assert_eq!(r.status, 200);
     assert_eq!(
         r.header("Access-Control-Allow-Private-Network"),
@@ -517,6 +517,7 @@ impl Cluster for FakeCluster {
     fn state_time(&self) -> types::Time {
         types::Time(T0)
     }
+    fn retry(&mut self, _: &str, _: &str) {}
     fn mark_unplaced(&mut self, agent: &str, job: &str) {
         self.unplaced.push((agent.into(), job.into()));
     }
@@ -1357,12 +1358,7 @@ fn cors_on_every_agent_answer_even_a_refusal() {
     let api = NodeApi::new(b"secret", false);
     // Ongetekend: 401, en toch met de koppen, anders ziet de browser alleen
     // "CORS error" in plaats van de weigering.
-    let (r, _) = api.handle(
-        &mut a,
-        T0,
-        None,
-        &Request::new(Method::Get, "/v1/jobs", b""),
-    );
+    let (r, _) = api.handle(&mut a, T0, &Request::new(Method::Get, "/v1/jobs", b""));
     assert_eq!(r.status, 401);
     assert_eq!(r.header("Access-Control-Allow-Origin"), Some("*"));
     // De preflight heeft geen handtekening nodig, en noemt PATCH, DELETE,
@@ -1370,7 +1366,6 @@ fn cors_on_every_agent_answer_even_a_refusal() {
     let (r, e) = api.handle(
         &mut a,
         T0,
-        None,
         &Request::new(Method::Options, "/v1/jobs/web/priority", b""),
     );
     assert_eq!((r.status, e), (200, Effect::None));

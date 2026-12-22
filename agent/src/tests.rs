@@ -98,7 +98,7 @@ fn ok(pid: i64) -> core::result::Result<StartOk, StartError> {
 
 /// Neemt een job aan en laat de runner hem starten; geeft het taak-id.
 fn run_ok(a: &mut Agent, now: u64, j: Job) -> String {
-    let id = a.run(now, j, false, None).unwrap();
+    let id = a.run(now, j, false).unwrap();
     let acts = a.take_actions();
     assert_eq!(starts(&acts), core::slice::from_ref(&id));
     a.on_started(now, &id, Driver::Exec, ok(1001));
@@ -186,7 +186,7 @@ fn agent_start_job() {
 #[test]
 fn agent_start_job_runner_error() {
     let mut a = agent();
-    let id = a.run(T0, job("fail"), false, None).unwrap();
+    let id = a.run(T0, job("fail"), false).unwrap();
     a.take_actions();
     a.on_started(T0, &id, Driver::Exec, Err(StartError::Failed));
     let acts = a.take_actions();
@@ -252,7 +252,7 @@ fn fits(a: &mut Agent, cpu: i64, mem: u64) -> bool {
     let mut j = job("probe");
     j.cpu_shares = cpu;
     j.memory_limit = mem;
-    let r = a.run(T0, j, false, None);
+    let r = a.run(T0, j, false);
     if let Ok(id) = &r {
         a.take_actions();
         a.stop_task(id);
@@ -362,7 +362,7 @@ fn concurrent_dispatch_respects_capacity() {
     for i in 0..10 {
         let mut j = job(&alloc::format!("j{i}"));
         j.cpu_shares = 200;
-        if a.run(T0, j, false, None).is_ok() {
+        if a.run(T0, j, false).is_ok() {
             ok += 1;
         }
     }
@@ -372,7 +372,7 @@ fn concurrent_dispatch_respects_capacity() {
 #[test]
 fn task_in_state_immediately_after_accept() {
     let mut a = agent();
-    let id = a.run(T0, job("q"), false, None).unwrap();
+    let id = a.run(T0, job("q"), false).unwrap();
     assert_eq!(a.task(&id).unwrap().state, TaskState::Queued);
 }
 
@@ -439,7 +439,7 @@ fn handle_run_affinity_mismatch() {
     let mut a = agent();
     let mut j = job("pinned");
     j.affinity = map(&[("node.id", "other".to_string())]);
-    assert_eq!(a.run(T0, j, false, None), Err(Error::AffinityMismatch));
+    assert_eq!(a.run(T0, j, false), Err(Error::AffinityMismatch));
     assert_eq!(a.tasks().count(), 0);
 }
 
@@ -449,7 +449,7 @@ fn handle_run_affinity_before_capacity() {
     let mut j = job("both-wrong");
     j.affinity = map(&[("node.os", "darwin".to_string())]);
     j.cpu_shares = 1_000_000;
-    assert_eq!(a.run(T0, j, false, None), Err(Error::AffinityMismatch));
+    assert_eq!(a.run(T0, j, false), Err(Error::AffinityMismatch));
 }
 
 fn art(url: &str, m: &[(&str, &str)]) -> Artifact {
@@ -575,9 +575,9 @@ fn handle_run_replace_vervang_eigen_taak_binnen_volle_node() {
     j.cpu_shares = 1000;
     let old = run_ok(&mut a, T0, j.clone());
     // Zonder replace past de opvolger niet naast zijn voorganger.
-    assert_eq!(a.run(T0, j.clone(), false, None), Err(Error::NoCapacity));
+    assert_eq!(a.run(T0, j.clone(), false), Err(Error::NoCapacity));
     assert_eq!(refusals(&a.take_actions()), [("web".to_string(), "cpu")]);
-    let new = a.run(T0, j, true, None).unwrap();
+    let new = a.run(T0, j, true).unwrap();
     let acts = a.take_actions();
     // Eerst de voorganger weg, dan pas de opvolger starten.
     assert!(matches!(&acts[0], Action::Stop { task_id, .. } if *task_id == old));
@@ -592,19 +592,6 @@ fn hop_job(name: &str, mem: u64) -> Job {
         memory_limit: mem,
         ..Job::default()
     }
-}
-
-#[test]
-fn hop_job_larger_than_the_largest_hole_is_refused() {
-    let mut a = hop_agent();
-    assert_eq!(
-        a.run(T0, hop_job("big", 36 << 20), false, Some(32 << 20)),
-        Err(Error::NoCapacity)
-    );
-    assert!(
-        a.run(T0, hop_job("fits", 28 << 20), false, Some(32 << 20))
-            .is_ok()
-    );
 }
 
 fn refusals(actions: &[Action]) -> Vec<(String, &'static str)> {
@@ -648,7 +635,7 @@ fn a_system_core_takes_what_has_no_core_of_its_own() {
     let mut classy = hop_job("classy", 8 << 20);
     classy.tags = map(&[("core-class", "big".to_string())]);
     for j in [wide.clone(), classy, wide.clone()] {
-        assert_eq!(a.run(T0, j, false, None), Err(Error::NoCapacity));
+        assert_eq!(a.run(T0, j, false), Err(Error::NoCapacity));
     }
     assert_eq!(
         refusals(&a.take_actions()),
@@ -656,12 +643,12 @@ fn a_system_core_takes_what_has_no_core_of_its_own() {
     );
     // Na een verwijdering zegt een nieuwe weigering het weer.
     a.delete_job_definition(T0, "wide");
-    assert_eq!(a.run(T0, wide, false, None), Err(Error::NoCapacity));
+    assert_eq!(a.run(T0, wide, false), Err(Error::NoCapacity));
     assert_eq!(refusals(&a.take_actions()).len(), 1);
     // Geheugen telt gewoon.
     let mut fat = in_group("fat", SYSTEM_GROUP);
     fat.memory_limit = 2 << 30;
-    assert_eq!(a.run(T0, fat, false, None), Err(Error::NoCapacity));
+    assert_eq!(a.run(T0, fat, false), Err(Error::NoCapacity));
     assert_eq!(refusals(&a.take_actions()), [("fat".to_string(), "memory")]);
 }
 
@@ -677,19 +664,9 @@ fn without_a_system_core_system_is_just_a_group() {
     run_ok(&mut a, T0, hop_job("welcome", 8 << 20));
     run_ok(&mut a, T0, in_group("near-hop", HOP_GROUP));
     for j in [in_group("sys", SYSTEM_GROUP), hop_job("second", 8 << 20)] {
-        assert_eq!(a.run(T0, j, false, None), Err(Error::NoCapacity));
+        assert_eq!(a.run(T0, j, false), Err(Error::NoCapacity));
     }
     assert_eq!(refusals(&a.take_actions()).len(), 2);
-}
-
-#[test]
-fn replace_is_not_blocked_by_the_hole() {
-    let mut a = hop_agent();
-    run_ok(&mut a, T0, hop_job("web", 36 << 20));
-    assert!(
-        a.run(T0, hop_job("web", 36 << 20), true, Some(32 << 20))
-            .is_ok()
-    );
 }
 
 // ---- handlers_test.go (de staatkant; de HTTP-kant zit in `api`) --------------------
@@ -697,7 +674,7 @@ fn replace_is_not_blocked_by_the_hole() {
 #[test]
 fn stop_during_start_does_not_resurrect_task() {
     let mut a = agent();
-    let id = a.run(T0, job("race"), false, None).unwrap();
+    let id = a.run(T0, job("race"), false).unwrap();
     a.take_actions();
     assert_eq!(a.stop_job_tasks("race"), 1);
     a.take_actions();
@@ -715,7 +692,7 @@ fn handle_run_early_failure_task_stays_failed() {
     let mut a = agent();
     let mut j = job("early");
     j.max_restarts = Some(0);
-    let id = a.run(T0, j, false, None).unwrap();
+    let id = a.run(T0, j, false).unwrap();
     a.take_actions();
     a.on_started(T0, &id, Driver::Exec, Err(StartError::Failed));
     assert_eq!(a.task(&id).unwrap().state, TaskState::Failed);
@@ -726,7 +703,7 @@ fn handle_run_early_failure_visible_in_task_list() {
     let mut a = agent();
     let mut j = job("early");
     j.max_restarts = Some(0);
-    let id = a.run(T0, j, false, None).unwrap();
+    let id = a.run(T0, j, false).unwrap();
     a.on_started(T0, &id, Driver::Exec, Err(StartError::Failed));
     assert_eq!(
         a.tasks().filter(|t| t.state == TaskState::Failed).count(),
@@ -737,7 +714,7 @@ fn handle_run_early_failure_visible_in_task_list() {
 #[test]
 fn handle_run_early_failure_then_success() {
     let mut a = agent();
-    let id = a.run(T0, job("flaky"), false, None).unwrap();
+    let id = a.run(T0, job("flaky"), false).unwrap();
     a.take_actions();
     a.on_started(T0, &id, Driver::Exec, Err(StartError::Failed));
     let next = starts(&a.take_actions());
@@ -780,7 +757,7 @@ fn slow_failing_start_does_not_reset_restart_count() {
     let mut j = job("slow");
     j.max_restarts = Some(2);
     j.restart_window = S;
-    let id = a.run(T0, j, false, None).unwrap();
+    let id = a.run(T0, j, false).unwrap();
     a.take_actions();
     a.task_mut(&id).unwrap().restart_count = 1;
     // De start faalt pas lang na de aanmaak: geen uptime, dus geen schone lei.
@@ -802,16 +779,92 @@ fn healthy_uptime_still_resets_restart_count() {
     assert_eq!(starts(&a.take_actions()).len(), 1);
 }
 
-#[test]
-fn unplaceable_job_is_not_restarted() {
-    let mut a = agent();
-    let id = a.run(T0, job("browser"), false, None).unwrap();
-    a.take_actions();
-    a.on_started(T0, &id, Driver::Hop, Err(StartError::NoCapacity));
+/// De kern weigert de lopende start van `j` op `now`; geeft de acties erna.
+fn refused(a: &mut Agent, now: u64, j: &Job) -> Vec<Action> {
+    let id = a.run(now, j.clone(), false).unwrap();
+    assert_eq!(starts(&a.take_actions()), core::slice::from_ref(&id));
+    a.on_started(now, &id, Driver::Hop, Err(StartError::NoCapacity));
     let acts = a.take_actions();
-    assert!(starts(&acts).is_empty());
-    assert_eq!(notes(&acts), [("browser".into(), Event::Unplaceable)]);
-    assert_eq!(a.tasks().count(), 0);
+    assert!(starts(&acts).is_empty(), "no start of its own");
+    assert_eq!(notes(&acts), [(j.name.clone(), Event::Unplaceable)]);
+    assert_eq!(a.tasks().count(), 0, "the reservation is free again");
+    acts
+}
+
+/// Of de agent op `now` belt dat `job` weer mag.
+fn rings(a: &mut Agent, now: u64, job: &str) -> bool {
+    notes(&a.tick(now)) == [(String::from(job), Event::Retry)]
+}
+
+/// Wat de kern weigert, gaat terug naar de leader en wacht hier de backoff
+/// van elke val uit: 1, 2, 4, 8, 16 en dan 30 s (de jitter trekt uit de
+/// bovenste helft). De leader hoort 429, geen "vol": daar verdringt hij voor.
+#[test]
+fn a_refusal_of_the_kernel_waits_the_one_growing_timer() {
+    let mut a = agent();
+    let j = job("browser");
+    let mut now = T0;
+    for step in [1, 2, 4, 8, 16, 30, 30] {
+        refused(&mut a, now, &j);
+        let half = now + step * S / 2;
+        assert!(!rings(&mut a, half - 1, "browser"), "step {step}");
+        assert_eq!(a.run(half - 1, j.clone(), false), Err(Error::Waiting));
+        now += step * S;
+        assert!(rings(&mut a, now, "browser"), "step {step}");
+        assert!(!rings(&mut a, now, "browser"), "one bell per wait");
+    }
+}
+
+/// Een weigering en een crash tellen in dezelfde wachttijd; na een
+/// stabiele tijd begint hij weer bij nul, en een weigering kost geen
+/// `max_restarts`.
+#[test]
+fn a_refusal_and_a_crash_share_the_timer_not_the_budget() {
+    let mut a = agent();
+    let mut j = job("web");
+    j.max_restarts = Some(1);
+    refused(&mut a, T0, &j);
+    refused(&mut a, T0 + S, &j);
+    let id = run_ok(&mut a, T0 + 3 * S, j.clone());
+    assert_eq!(a.task(&id).unwrap().restart_count, 0);
+    // De derde val: 4 s is de stap, minstens de helft.
+    a.on_status(T0 + 4 * S, &id, Status::Failed);
+    assert!(starts(&a.take_actions()).is_empty());
+    assert!(starts(&a.tick(T0 + 5 * S)).is_empty());
+    let id = starts(&a.tick(T0 + 8 * S)).pop().unwrap();
+    a.on_started(T0 + 8 * S, &id, Driver::Exec, ok(2));
+    // Na het venster begint alles opnieuw: de herstart gaat meteen.
+    let stable = T0 + 9 * S + DEFAULT_RESTART_WINDOW;
+    a.take_actions();
+    a.on_status(stable, &id, Status::Failed);
+    let id = starts(&a.take_actions()).pop().unwrap();
+    a.on_started(stable, &id, Driver::Exec, ok(3));
+    a.on_status(stable + S, &id, Status::Failed);
+    assert_eq!(a.task(&id).unwrap().state, TaskState::Failed, "budget of 1");
+}
+
+/// Een nieuwe spec en een verwijdering wachten niet; een andere prioriteit
+/// of uitrolvlag is geen nieuwe spec.
+#[test]
+fn a_new_spec_or_a_delete_does_not_wait() {
+    let mut a = agent();
+    let j = job("web");
+    refused(&mut a, T0, &j);
+    let mut same = j.clone();
+    same.priority = Some(3);
+    same.deploying = true;
+    assert_eq!(a.run(T0, same, false), Err(Error::Waiting));
+    let mut next = j.clone();
+    next.command = "other".into();
+    refused(&mut a, T0, &next);
+    assert_eq!(a.run(T0, next.clone(), false), Err(Error::Waiting));
+    a.delete_job(T0, "web");
+    a.take_actions();
+    assert!(
+        notes(&a.tick(T0 + 60 * S)).is_empty(),
+        "no bell for a job that is gone"
+    );
+    assert!(a.run(T0 + 60 * S, next, false).is_ok());
 }
 
 // ---- lifecycle_test.go ---------------------------------------------------------
@@ -881,7 +934,7 @@ fn check_states_pruned_by_monitor_owner() {
     let mut j = job("hc");
     j.health_check = Some(HealthCheck::default());
     j.ports = map(&[("http", 0u16)]);
-    let id = a.run(T0, j, false, None).unwrap();
+    let id = a.run(T0, j, false).unwrap();
     a.on_started(
         T0,
         &id,
@@ -923,7 +976,7 @@ fn hc_job(kind: Option<CheckType>, threshold: i64) -> Job {
 }
 
 fn run_hc(a: &mut Agent, j: Job) -> String {
-    let id = a.run(T0, j, false, None).unwrap();
+    let id = a.run(T0, j, false).unwrap();
     a.take_actions();
     a.on_started(
         T0,
@@ -1166,7 +1219,7 @@ fn restart_task_job_not_found() {
 #[test]
 fn start_job_notify_without_health_check() {
     let mut a = agent();
-    let id = a.run(T0, job("n"), false, None).unwrap();
+    let id = a.run(T0, job("n"), false).unwrap();
     a.take_actions();
     a.on_started(T0, &id, Driver::Exec, ok(1));
     assert_eq!(notes(&a.take_actions()), [("n".into(), Event::Started)]);
@@ -1175,7 +1228,7 @@ fn start_job_notify_without_health_check() {
 #[test]
 fn start_job_notify_with_health_check() {
     let mut a = agent();
-    let id = a.run(T0, hc_job(None, 0), false, None).unwrap();
+    let id = a.run(T0, hc_job(None, 0), false).unwrap();
     a.take_actions();
     a.on_started(T0, &id, Driver::Exec, ok(1));
     assert_eq!(notes(&a.take_actions()), [("hc".into(), Event::Start)]);
@@ -1284,7 +1337,7 @@ fn handoff_round_trip() {
     let mut a = hop_agent();
     let mut j = hop_job("app", 4 << 20);
     j.command = String::new();
-    let id = a.run(T0, j, false, None).unwrap();
+    let id = a.run(T0, j, false).unwrap();
     a.on_started(T0, &id, Driver::Hop, ok(3));
     let blob = a.snapshot(Some("{\"jobs\":[]}"), true).unwrap();
     let h = Handoff::parse(blob.as_bytes()).unwrap().unwrap();

@@ -80,6 +80,7 @@ impl Cluster for FakeCluster {
     fn state_time(&self) -> types::Time {
         types::Time(0)
     }
+    fn retry(&mut self, _: &str, _: &str) {}
     fn mark_unplaced(&mut self, _: &str, _: &str) {}
     fn notify(&mut self, _: &str) {}
 }

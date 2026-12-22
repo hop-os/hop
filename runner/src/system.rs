@@ -233,9 +233,8 @@ pub enum Streamed {
 /// runner is generiek over hem ([`crate::HopRunner<S>`]), en dat was hij al:
 /// één kern per node, dus één monomorfe runner en geen vtable.
 ///
-/// [`SystemApi::num_cores`] en [`SystemApi::pool_largest`] blijven
-/// synchroon: ze gaan niet over de draad (de cores komen uit de env van het
-/// slot) en worden gelezen in synchrone paden (de plaatsing van de leader).
+/// [`SystemApi::num_cores`] blijft synchroon: het gaat niet over de draad (de
+/// cores komen uit de env van het slot).
 pub trait SystemApi {
     /// Het aantal bruikbare app-cores: de enige capaciteit waar Hop tegen plant.
     fn num_cores(&self) -> u32;
@@ -351,13 +350,5 @@ pub trait SystemApi {
     ) -> impl Future<Output = Result<(), SysError>> {
         let _ = (ticket, status, size, payload);
         async { Err(SysError::Refused(String::from(NO_STORE_QUEUE))) }
-    }
-
-    /// De grootste partitie die de node nu nog in één stuk kan plaatsen; `None` als hij het niet weet.
-    ///
-    /// Een som is de verkeerde vraag: een pool van meerdere regio's kan 60 MB
-    /// vrij hebben zonder 36 MB in één stuk (GEMETEN 19-08 op een LicheeRV).
-    fn pool_largest(&self) -> Option<u64> {
-        None
     }
 }

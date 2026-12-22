@@ -161,28 +161,13 @@ impl NodeApi {
     }
 
     /// Behandelt één verzoek.
-    ///
-    /// `pool_largest` is de grootste partitie die de HopOS-runner nog kan
-    /// plaatsen (voor de toelating van `/run`).
-    pub fn handle(
-        &self,
-        agent: &mut Agent,
-        now: Nanos,
-        pool_largest: Option<u64>,
-        req: &Request,
-    ) -> (Response, Effect) {
-        let (mut resp, effect) = self.route(agent, now, pool_largest, req);
+    pub fn handle(&self, agent: &mut Agent, now: Nanos, req: &Request) -> (Response, Effect) {
+        let (mut resp, effect) = self.route(agent, now, req);
         cors(req, &mut resp);
         (resp, effect)
     }
 
-    fn route(
-        &self,
-        agent: &mut Agent,
-        now: Nanos,
-        pool_largest: Option<u64>,
-        req: &Request,
-    ) -> (Response, Effect) {
+    fn route(&self, agent: &mut Agent, now: Nanos, req: &Request) -> (Response, Effect) {
         let none = |r| (r, Effect::None);
         if req.method == Method::Options {
             return none(Response::empty(200));
@@ -208,7 +193,7 @@ impl NodeApi {
             Route::Logs => return logs(value(&lr, "rest")),
             Route::Capacity => capacity(agent),
             Route::Tasks => tasks(agent),
-            Route::Run => run(agent, now, pool_largest, req),
+            Route::Run => run(agent, now, req),
             Route::Flip => return self.flip(req),
             Route::Restart => return self.restart(req),
             Route::Delete => delete(agent, now, req, value(&lr, "name")),
@@ -429,7 +414,7 @@ fn tasks(agent: &Agent) -> Response {
     Response::json(200, &Value::Array(list))
 }
 
-fn run(agent: &mut Agent, now: Nanos, pool_largest: Option<u64>, req: &Request) -> Response {
+fn run(agent: &mut Agent, now: Nanos, req: &Request) -> Response {
     if req.method != Method::Post {
         return Response::error(405, "method not allowed");
     }
@@ -438,7 +423,7 @@ fn run(agent: &mut Agent, now: Nanos, pool_largest: Option<u64>, req: &Request) 
         return Response::error(400, "invalid json");
     };
     let name = job.name.clone();
-    match agent.run(now, job, replace, pool_largest) {
+    match agent.run(now, job, replace) {
         Ok(_) => reply(
             202,
             [
@@ -451,6 +436,7 @@ fn run(agent: &mut Agent, now: Nanos, pool_largest: Option<u64>, req: &Request) 
         Err(AgentError::NoCapacity | AgentError::TooManyTasks | AgentError::TooManyJobs) => {
             Response::error(503, "insufficient capacity")
         }
+        Err(e @ AgentError::Waiting) => Response::error(429, &alloc::format!("{e}")),
         Err(_) => Response::error(500, "internal error"),
     }
 }
@@ -552,12 +538,7 @@ mod flip_tests {
             alloc::format!(r#"{{"url":"http://10.0.2.2/k.flip","sha256":"{sum}"{extra}}}"#)
         };
         let ask = |a: &mut Agent, b: String| {
-            on.handle(
-                a,
-                0,
-                None,
-                &Request::new(Method::Post, "/flip", b.as_bytes()),
-            )
+            on.handle(a, 0, &Request::new(Method::Post, "/flip", b.as_bytes()))
         };
         let (r, e) = ask(&mut a, body(""));
         assert_eq!(r.status, 202);

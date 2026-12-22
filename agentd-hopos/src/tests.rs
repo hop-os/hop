@@ -1733,3 +1733,102 @@ fn a_silent_kernel_at_the_restore_stops_hop_before_the_sweep() {
     assert!(k.0.borrow().slots[&1].placed, "web runs on");
     assert!(!k.0.borrow().ops.contains(&PrivOp::StopSlot.op()));
 }
+
+/// Een node waarvan de kern nog `free` bytes voor partities heeft, terwijl de
+/// boekhouding van Hop 1 GiB telt: een som die past en een gat dat te klein is.
+fn full_kernel(free: u64) -> (TestNode, FakeKern) {
+    let (n, k) = node();
+    k.0.borrow_mut().memory = free;
+    (n, k)
+}
+
+/// Hoe vaak Hop de kern om een slot vroeg.
+fn start_slots(k: &FakeKern) -> usize {
+    let start = PrivOp::StartSlot.op();
+    k.0.borrow().ops.iter().filter(|o| **o == start).count()
+}
+
+/// De lus van 19-08 (LicheeRV), en weer in Rust tot 22-12: een job die in de
+/// som past en niet in het gat, werd zonder pauze geweigerd, teruggegeven en
+/// weer geplaatst. Nu één start per stap van de ene timer.
+#[test]
+fn a_job_the_kernel_refuses_starts_once_per_timer_step() {
+    let (mut n, k) = full_kernel(16 << 20);
+    let (status, _) = http(&mut n, Port::Leader, wire("POST", "/v1/jobs", JOB));
+    assert_eq!(status, 201);
+    assert_eq!(start_slots(&k), 1, "one start, then the timer");
+    // Vijf minuten tikken: 1, 2, 4, 8, 16 en dan om de 30 s (jitter: minstens
+    // de helft), en geen vangnet-reconcile die ertussendoor start.
+    let mut per_minute = Vec::new();
+    for s in 1..=300u64 {
+        let before = start_slots(&k);
+        block_on(n.tick(T0 + s * types::time::SECOND)).unwrap();
+        block_on(n.settle(T0 + s * types::time::SECOND));
+        assert!(start_slots(&k) - before <= 1, "second {s}");
+        if s % 60 == 0 {
+            per_minute.push(start_slots(&k));
+        }
+    }
+    assert!((6..=9).contains(&per_minute[0]), "{per_minute:?}");
+    assert!(per_minute[4] - per_minute[3] <= 4, "{per_minute:?}");
+    // Er komt plek: de volgende stap plaatst hem.
+    k.0.borrow_mut().memory = 1 << 30;
+    for s in 301..=331u64 {
+        block_on(n.tick(T0 + s * types::time::SECOND)).unwrap();
+        block_on(n.settle(T0 + s * types::time::SECOND));
+    }
+    assert_eq!(k.0.borrow().slots.len(), 1);
+    let (_, body) = http(&mut n, Port::Agent, wire("GET", "/tasks", ""));
+    assert!(body.contains(r#""state":"running""#), "{body}");
+}
+
+/// Een nieuwe versie van een wachtende job start meteen, en een verwijderde
+/// komt niet terug.
+#[test]
+fn a_new_version_does_not_wait_for_the_timer() {
+    let (mut n, k) = full_kernel(16 << 20);
+    http(&mut n, Port::Leader, wire("POST", "/v1/jobs", JOB));
+    // Dezelfde spec opnieuw: de kern zegt hetzelfde, dus hij wacht.
+    http(&mut n, Port::Leader, wire("POST", "/v1/jobs", JOB));
+    assert_eq!(start_slots(&k), 1);
+    // Kleiner, en dan past hij: geen wachttijd.
+    let small = JOB.replace("33554432", "8388608");
+    let (status, _) = http(&mut n, Port::Leader, wire("POST", "/v1/jobs", &small));
+    assert_eq!(status, 200);
+    assert_eq!((start_slots(&k), k.0.borrow().slots.len()), (2, 1));
+
+    let (mut n, k) = full_kernel(16 << 20);
+    http(&mut n, Port::Leader, wire("POST", "/v1/jobs", JOB));
+    http(&mut n, Port::Leader, wire("DELETE", "/v1/jobs/web", ""));
+    for s in 1..=60u64 {
+        block_on(n.tick(T0 + s * types::time::SECOND)).unwrap();
+        block_on(n.settle(T0 + s * types::time::SECOND));
+    }
+    assert_eq!(start_slots(&k), 1);
+}
+
+/// Een download die mislukt, valt terug op dezelfde timer: twee pogingen
+/// meteen (een val herstart de eerste keer direct), en dan één per stap.
+#[test]
+fn a_failed_download_starts_once_per_timer_step() {
+    let (mut n, _k) = node();
+    let gone = JOB.replace("web.elf", "gone.elf");
+    http(&mut n, Port::Leader, wire("POST", "/v1/jobs", &gone));
+    let failed = |n: &mut TestNode| {
+        let lines = n.take_lines();
+        lines
+            .iter()
+            .filter(|l| l.contains("HOP_JOB_FAILED"))
+            .count()
+    };
+    assert_eq!(failed(&mut n), 2);
+    let mut total = 0;
+    for s in 1..=60u64 {
+        block_on(n.tick(T0 + s * types::time::SECOND)).unwrap();
+        block_on(n.settle(T0 + s * types::time::SECOND));
+        let now = failed(&mut n);
+        assert!(now <= 1, "second {s}");
+        total += now;
+    }
+    assert!((5..=8).contains(&total), "{total}");
+}

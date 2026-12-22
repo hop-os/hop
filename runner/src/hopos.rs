@@ -129,11 +129,6 @@ impl<S: SystemApi> HopRunner<S> {
         &mut self.sys
     }
 
-    /// De grootste partitie die de node nog kan plaatsen; `None` als hij het niet weet.
-    pub fn pool_largest(&self) -> Option<u64> {
-        self.sys.pool_largest()
-    }
-
     /// De kooi van een taak, als deze runner hem bezit en de kern er een gaf.
     pub fn slot_of(&self, task_id: &str) -> Option<Slot> {
         self.cages.get(task_id).and_then(|c| c.phase.slot())

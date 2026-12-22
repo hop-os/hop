@@ -62,6 +62,12 @@ pub trait Transport {
     /// `GET /tasks`: de taken van de agent, of `None` als hij niet antwoordde.
     fn tasks(&mut self, agent: &Agent) -> Option<Vec<Task>>;
 
+    /// De agent belde: hij mag job `job` weer proberen. Een adapter die zijn
+    /// weigering onthield, vergeet haar.
+    fn again(&mut self, agent: &str, job: &str) {
+        let _ = (agent, job);
+    }
+
     /// Wacht `d` nanoseconden: de pauze tussen twee stappen van een rolling
     /// update. De host-adapter slaapt; een test telt.
     fn pause(&mut self, d: Nanos) {

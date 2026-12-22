@@ -83,6 +83,8 @@ pub trait Cluster {
     fn state_time(&self) -> Time;
     /// Een agent gaf een taak terug (onplaatsbaar): boek de plaatsing af.
     fn mark_unplaced(&mut self, agent: &str, job: &str);
+    /// De wachttijd van een geweigerde job is op die agent om: probeer hem weer.
+    fn retry(&mut self, agent: &str, job: &str);
     /// Een gebeurtenis voor de SSE-abonnees (`job:<naam>[:<event>]`, of leeg).
     fn notify(&mut self, topic: &str);
 }
@@ -768,8 +770,12 @@ fn notify<C: Cluster>(cluster: &mut C, req: &Request) -> Response {
         str_field(&v, "event"),
         str_field(&v, "agent"),
     );
-    if event == "unplaceable" && !job.is_empty() && !agent.is_empty() {
-        cluster.mark_unplaced(agent, job);
+    if !job.is_empty() && !agent.is_empty() {
+        match event {
+            "unplaceable" => cluster.mark_unplaced(agent, job),
+            "retry" => cluster.retry(agent, job),
+            _ => {}
+        }
     }
     if job.is_empty() {
         cluster.notify("");

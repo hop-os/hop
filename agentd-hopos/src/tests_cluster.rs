@@ -568,27 +568,26 @@ fn the_relay_answers_now_and_learns_from_the_agent() {
     let mut r = Relay::new();
     let n2 = agent("n2");
     // Nog niets geleerd: aangenomen, en de aanroep in de rij.
-    assert_eq!(r.run(T0, &n2, &job("web"), false), RunReply::Accepted);
+    assert_eq!(r.run(&n2, &job("web"), false), RunReply::Accepted);
     let out = r.take();
     assert!(
         matches!(&out[..], [Remote::Run { agent, job, replace: false, .. }] if agent == "n2" && job == "web")
     );
-    // De agent weigerde: tot de TTL komt die weigering meteen terug.
-    r.refuse(T0, "n2", "web", RunReply::NoCapacity);
-    assert_eq!(
-        r.run(T0 + SECOND, &n2, &job("web"), false),
-        RunReply::NoCapacity
-    );
+    // De agent weigerde: tot de volgende leader-tik, of tot hij belt, komt die
+    // weigering meteen terug.
+    r.refuse("n2", "web", RunReply::NoCapacity);
+    assert_eq!(r.run(&n2, &job("web"), false), RunReply::NoCapacity);
     assert!(r.take().is_empty());
-    assert_eq!(
-        r.run(T0 + crate::relay::REFUSAL_TTL + 1, &n2, &job("web"), false),
-        RunReply::Accepted
-    );
+    r.forget("n2", "web");
+    assert_eq!(r.run(&n2, &job("web"), false), RunReply::Accepted);
+    r.refuse("n2", "web", RunReply::NoCapacity);
+    r.refresh(core::iter::empty());
+    assert_eq!(r.run(&n2, &job("web"), false), RunReply::Accepted);
     // Stoppen en verwijderen gaan in de rij; verwijderen wist de weigeringen.
-    r.refuse(T0, "n2", "web", RunReply::AffinityMismatch);
+    r.refuse("n2", "web", RunReply::AffinityMismatch);
     assert!(r.stop_job(&n2, "web"));
     r.delete_job(&n2, "web");
-    assert_eq!(r.run(T0, &n2, &job("web"), false), RunReply::Accepted);
+    assert_eq!(r.run(&n2, &job("web"), false), RunReply::Accepted);
     // De takenlijst: één vraag per agent tegelijk, en het antwoord uit de boeken.
     r.take();
     r.refresh([n2.clone(), agent("n3")].iter());
@@ -600,7 +599,7 @@ fn the_relay_answers_now_and_learns_from_the_agent() {
     // Een volle rij: een `run` die niet past, komt terug als niet verstuurd.
     let q: &'static DispatchQueue = Box::leak(Box::new(Mailbox::new()));
     for _ in 0..crate::mail::DISPATCH_Q + 1 {
-        r.run(T0, &n2, &job("big"), false);
+        r.run(&n2, &job("big"), false);
     }
     let unsent = r.flush(q);
     assert_eq!(unsent, vec![(String::from("n2"), String::from("big"))]);

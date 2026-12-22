@@ -53,7 +53,7 @@ pub enum Action {
     Refused {
         /// De jobnaam.
         job: String,
-        /// Wat er op is: `cpu`, `memory` of `partition`.
+        /// Wat er op is: `cpu` of `memory`.
         why: &'static str,
     },
     /// Meld de leader een taakgebeurtenis (`POST /v1/notify`).
@@ -115,6 +115,9 @@ pub enum Event {
     Stop,
     /// Aangenomen maar niet te plaatsen; teruggegeven aan de leader.
     Unplaceable,
+    /// De wachttijd na [`Event::Unplaceable`] is om: de leader mag hem hier
+    /// weer proberen.
+    Retry,
 }
 
 impl Event {
@@ -126,6 +129,7 @@ impl Event {
             Event::Crash => "crash",
             Event::Stop => "stop",
             Event::Unplaceable => "unplaceable",
+            Event::Retry => "retry",
         }
     }
 }

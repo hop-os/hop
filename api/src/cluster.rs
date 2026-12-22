@@ -213,6 +213,10 @@ impl<S: JobStore, T: Transport> Cluster for LeaderCluster<'_, S, T> {
         let _ = self.leader.mark_unplaced(agent, job, self.net);
     }
 
+    fn retry(&mut self, agent: &str, job: &str) {
+        let _ = self.leader.retry(agent, job, self.net);
+    }
+
     fn notify(&mut self, topic: &str) {
         match self.events.as_deref_mut() {
             Some(log) => log.push_topic(topic),

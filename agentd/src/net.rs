@@ -80,12 +80,13 @@ impl Transport for Net<'_> {
             let Ok(job) = job.try_clone() else {
                 return RunReply::Rejected(500);
             };
-            return match self.agent.run(self.now, job, replace, None) {
+            return match self.agent.run(self.now, job, replace) {
                 Ok(_) => RunReply::Accepted,
                 Err(AgentError::AffinityMismatch) => RunReply::AffinityMismatch,
                 Err(
                     AgentError::NoCapacity | AgentError::TooManyTasks | AgentError::TooManyJobs,
                 ) => RunReply::NoCapacity,
+                Err(AgentError::Waiting) => RunReply::Rejected(429),
                 Err(_) => RunReply::Rejected(500),
             };
         }
