@@ -13,7 +13,7 @@
 //!   staat is die van de vorige poll en de tellers zelf.
 //! - [`render`]: [`Metrics`] als Prometheus-tekst (HELP, TYPE, ge-escapete
 //!   labels), in de volgorde en met de namen van de Go-generatie
-//!   (`OLD/internal/exporter`).
+//!   (`OLD/internal/exporter` op tag v3.2.1).
 //!
 //! De feature `std` voegt [`host`] toe (de bron over `hoplib::host`), de
 //! feature `hopos` voegt `hopos` toe (de bron over `hoplib::hopos`), en

@@ -12,7 +12,7 @@ hopdns v3 is written in Rust and comes in two shapes built from one core:
   the same core on the app executor and the slot's own network stack,
   placed by Hop like any other job.
 
-The Go generation lives in `OLD/`; it is the specification this port was
+The Go generation (`apps/hopdns/OLD` on tag v3.2.1) is the specification this port was
 tested against, test by test.
 
 ## Features
@@ -171,7 +171,6 @@ one job) as messages; nothing is shared behind a mutex.
 | `tests/bench.rs` | Go's benchmarks as tests with a measurement line |
 | `tools/gate.sh` | the gate: tests, clippy `-D warnings`, rustfmt, the target build, the numbers |
 | `tools/qemu-test.sh` | Hop on QEMU places welcome and hopdns; hopdns resolves welcome |
-| `OLD/` | the Go generation (specification) |
 
 Dependencies come from tags only: `hoplib` v3.0.1 (the shared plugin
 client), and for the resident `applib` and `sync` from HopOS
@@ -194,7 +193,7 @@ DNSPORT=<port>`) the script also asks from the host.
 ## Performance
 
 `cargo test --release --test bench -- --nocapture`, Apple M4 Pro,
-30-09-2026 (Go numbers from `OLD/BENCHMARKS.md`, M4 Pro, Go 1.24):
+30-09-2026 (Go numbers from its `BENCHMARKS.md`, M4 Pro, Go 1.24):
 
 | Benchmark | Rust ns/op | allocs/op | Go ns/op | Go allocs/op |
 | --- | --- | --- | --- | --- |

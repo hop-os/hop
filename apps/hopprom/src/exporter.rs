@@ -2,7 +2,7 @@
 //!
 //! Bezit de namen, de HELP-teksten, de volgorde en de escaping; geen
 //! socket. Namen, teksten en volgorde zijn die van de Go-generatie
-//! (`OLD/internal/exporter/exporter.go`), met twee verschillen die de
+//! (`OLD/internal/exporter/exporter.go` op tag v3.2.1), met twee verschillen die de
 //! uitvoer beter maken zonder een naam te veranderen:
 //!
 //! - Elke reeks is gesorteerd op label (Go liep een deel van zijn maps in

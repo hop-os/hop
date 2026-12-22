@@ -1,5 +1,5 @@
 # hopdns: DNS-service-discovery voor Hop, met federatie. De Go-generatie
-# staat in OLD/ en is de specificatie (PORT.md beslissing 5).
+# (apps/hopdns/OLD op tag v3.2.1) is de specificatie (PORT.md beslissing 5).
 #
 # De bibliotheek is no_std met alloc en sans-I/O (de DNS-codec, de cache, de
 # config, de federatie en de toestandsmachine van de watcher); de twee

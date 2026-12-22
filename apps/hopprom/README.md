@@ -4,8 +4,8 @@ Prometheus exporter for Hop clusters. hopprom polls a Hop agent and serves
 the cluster as Prometheus metrics on `/metrics`. It runs as a host binary
 next to `agentd`, or as a resident in a HopOS slot next to Hop itself.
 
-hopprom v3 is Rust. The Go generation lives in `OLD/` as the specification
-it was ported from; every metric kept its name.
+hopprom v3 is Rust. The Go generation (`apps/hopprom/OLD` on tag v3.2.1)
+is the specification it was ported from; every metric kept its name.
 
 ## Layout
 

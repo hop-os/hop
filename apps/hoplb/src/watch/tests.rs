@@ -1,4 +1,4 @@
-//! De test van `OLD/internal/lb/watcher_test.go`, naam voor naam, de
+//! De test van `internal/lb/watcher_test.go` (Go), naam voor naam, de
 //! benchmarks `BuildRoutes` en `ParseJobFromData`, en de regels van
 //! `watcher.go` die Go niet los toetste.
 

@@ -80,7 +80,7 @@ fn block_on<F: Future>(f: F) -> F::Output {
     }
 }
 
-// ---- De Go-test (OLD/internal/exporter/exporter_test.go) -------------------
+// ---- De Go-test (internal/exporter/exporter_test.go) -------------------
 
 #[test]
 fn leader_and_lease_metrics() {

@@ -6,7 +6,7 @@
 # Drie vormen van dezelfde crate, elk apart getoetst:
 #
 #   kern    --no-default-features       no_std + alloc, sans-I/O (de tests
-#                                       van OLD/ en de benchmarks)
+#                                       van Go en de benchmarks)
 #   host    --features std (standaard)  de bin `hoplb`
 #   bewoner --features hopos            de bin `hoplb-hopos`, op de host als
 #                                       lege main (clippy en de toetsen van

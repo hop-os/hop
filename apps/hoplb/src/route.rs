@@ -29,7 +29,7 @@ pub struct Backend {
     pub address: String,
     /// Of de backend verkeer krijgt. De watcher zet alleen draaiende taken
     /// in de tabel, dus daar is dit altijd `true`; de gezondheid van een
-    /// taak is van Hop, niet van hoplb (OLD/CLAUDE.md).
+    /// taak is van Hop, niet van hoplb (zoals in Go).
     pub healthy: bool,
 }
 

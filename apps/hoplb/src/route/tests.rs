@@ -1,4 +1,4 @@
-//! De tests van `OLD/internal/lb/route_test.go`, naam voor naam, en de
+//! De tests van `internal/lb/route_test.go` (Go), naam voor naam, en de
 //! benchmarks van `benchmark_test.go` die over de tabel gaan.
 
 use super::*;

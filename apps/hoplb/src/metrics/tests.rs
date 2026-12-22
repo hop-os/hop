@@ -1,4 +1,4 @@
-//! De tests van `OLD/internal/metrics/metrics_test.go`, naam voor naam, en
+//! De tests van `internal/metrics/metrics_test.go` (Go), naam voor naam, en
 //! de benchmarks van `benchmark_test.go` als tests met een meetregel.
 
 use super::*;

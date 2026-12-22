@@ -3,8 +3,8 @@
 The shared client for Hop plugins (hoplb, hopdns, hopprom): signed requests
 to a Hop agent, typed replies, and the `/v1/events` stream.
 
-Version 3 is a Rust crate. The Go library it replaces lives in `OLD/` as the
-specification until the plugins have moved.
+Version 3 is a Rust crate; the Go library it replaced is `hoplib/OLD` on tag
+v3.2.1.
 
 ## Shape
 

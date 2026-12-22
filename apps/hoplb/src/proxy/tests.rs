@@ -1,5 +1,5 @@
 //! De proxy tegen verbindingen in het geheugen: de test van
-//! `OLD/internal/lb/proxy_test.go` naam voor naam, `BenchmarkProxyHandler`
+//! `internal/lb/proxy_test.go` (Go) naam voor naam, `BenchmarkProxyHandler`
 //! als test met een meetregel, en het gedrag van `httputil.ReverseProxy`
 //! dat Go gratis had.
 

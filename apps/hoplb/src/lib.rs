@@ -21,7 +21,7 @@
 //! bewoner op HopOS, taken op de executor van applib). Beide draaien precies
 //! deze kern; wat verschilt is wie de sockets en de klok bezit.
 //!
-//! De Go-generatie (`OLD/`) is de specificatie: de tests staan hier naam
+//! De Go-generatie (`apps/hoplb/OLD` op tag v3.2.1) is de specificatie: de tests staan hier naam
 //! voor naam, de benchmarks als tests met een meetregel.
 
 #![cfg_attr(not(any(test, feature = "std")), no_std)]

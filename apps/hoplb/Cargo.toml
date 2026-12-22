@@ -7,7 +7,7 @@
 #   feature `std`    bin `hoplb`        de host-daemon: threads, std-sockets
 #   feature `hopos`  bin `hoplb-hopos`  de bewoner op HopOS: applib, één executor
 #
-# De Go-boom staat in OLD/ en is de specificatie (rustdoc/PORT.md §6.5).
+# De Go-boom (apps/hoplb/OLD op tag v3.2.1) is de specificatie (rustdoc/PORT.md §6.5).
 [package]
 name = "hoplb"
 version.workspace = true
