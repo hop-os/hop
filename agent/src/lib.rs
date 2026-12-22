@@ -52,9 +52,8 @@ pub use settings::Settings;
 
 /// Het maximum aantal taken op één node.
 ///
-/// Op HopOS begrenst de kern de kooien toch (256, zie `runner::MAX_CAGES`);
-/// op een host is 1024 ruim boven het drukste gemeten geval (127 taken in de
-/// delete-storm van 15-07). Een verzameling die van buiten gevoed wordt, is
+/// Op HopOS begrenst het geheugen de kooien; op een host is 1024 ruim boven
+/// het drukste gemeten geval (127 taken in de delete-storm van 15-07). Een verzameling die van buiten gevoed wordt, is
 /// begrensd; een leader die meer stuurt, krijgt een weigering.
 pub const MAX_TASKS: usize = 1024;
 

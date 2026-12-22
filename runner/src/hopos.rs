@@ -28,14 +28,6 @@ use crate::{Error, Result, RunState, Runner, StartRequest, Started, Stream, Task
 /// (gemeten 15-07: 127 deletes duurden tientallen minuten).
 pub const HOP_STOP_TIMEOUT_MS: u64 = 3_000;
 
-/// Hoeveel images de node tegelijk binnenhaalt.
-///
-/// De grens is fysiek, geen beleid: elke stroom kost de Hop-core een
-/// TLS-sessie plus een leesbuffer, en TLS is op een klein board CPU-werk op
-/// die core. Wie in de rij staat is gewoon "queued": zichtbaar, en de
-/// capaciteit is al geteld.
-pub const MAX_CONCURRENT_DOWNLOADS: usize = 4;
-
 /// Hoe lang een logregel uit de kern maximaal is; langer wordt afgekapt.
 const LOG_LINE_MAX: usize = 512;
 
@@ -89,8 +81,7 @@ struct Cage {
 ///
 /// # Invariants
 ///
-/// `in_use[slot] == id` precies dan als `cages[id].phase.slot() == Some(slot)`,
-/// en het aantal kooien in `Phase::Streaming` is `downloads`.
+/// `in_use[slot] == id` precies dan als `cages[id].phase.slot() == Some(slot)`.
 #[derive(Debug)]
 pub struct HopRunner<S> {
     sys: S,
@@ -98,7 +89,6 @@ pub struct HopRunner<S> {
     logs: LogStore,
     cages: BTreeMap<String, Cage>,
     in_use: BTreeMap<Slot, String>,
-    downloads: usize,
 }
 
 impl<S: SystemApi> HopRunner<S> {
@@ -115,7 +105,6 @@ impl<S: SystemApi> HopRunner<S> {
             logs,
             cages: BTreeMap::new(),
             in_use: BTreeMap::new(),
-            downloads: 0,
         }
     }
 
@@ -312,13 +301,8 @@ impl<S: SystemApi> HopRunner<S> {
 
     /// Geeft alleen de boekhouding vrij; de logs blijven open voor de faalreden.
     fn drop_cage(&mut self, task_id: &str) {
-        if let Some(cage) = self.cages.remove(task_id) {
-            if let Some(slot) = cage.phase.slot() {
-                self.in_use.remove(&slot);
-            }
-            if matches!(cage.phase, Phase::Streaming { .. }) {
-                self.downloads = self.downloads.saturating_sub(1);
-            }
+        if let Some(slot) = self.cages.remove(task_id).and_then(|c| c.phase.slot()) {
+            self.in_use.remove(&slot);
         }
     }
 
@@ -458,9 +442,6 @@ impl<S: SystemApi> Runner for HopRunner<S> {
             self.drop_cage(task_id);
             return Err(self.fail(now, task_id, Error::Stream("no Content-Length")));
         }
-        if self.downloads >= MAX_CONCURRENT_DOWNLOADS {
-            return Err(Error::Busy);
-        }
         let spec = match self.cages.get_mut(task_id).map(|c| &mut c.phase) {
             Some(Phase::Queued(spec)) => {
                 spec.image_size = size;
@@ -484,7 +465,6 @@ impl<S: SystemApi> Runner for HopRunner<S> {
                 size,
             };
         }
-        self.downloads = self.downloads.saturating_add(1);
         Ok(())
     }
 
@@ -535,7 +515,6 @@ impl<S: SystemApi> Runner for HopRunner<S> {
                 if let Some(c) = self.cages.get_mut(task_id) {
                     c.phase = Phase::Armed(slot);
                 }
-                self.downloads = self.downloads.saturating_sub(1);
                 // Welke kooi kreeg deze taak? De node weet het, en vooraan in
                 // de eigen log komt het heel aan, waar een operator al kijkt
                 // (`hop logs`).

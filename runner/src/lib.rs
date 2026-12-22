@@ -49,7 +49,7 @@ use core::fmt;
 use core::future::Future;
 
 pub use env::{attr_env_vars, env_key, port_env_vars};
-pub use hopos::{HOP_STOP_TIMEOUT_MS, HopRunner, MAX_CONCURRENT_DOWNLOADS, SYSTEM_LOG_LINES};
+pub use hopos::{HOP_STOP_TIMEOUT_MS, HopRunner, SYSTEM_LOG_LINES};
 pub use logs::{LogPolicy, LogRing, LogStore};
 pub use store::{StoreOp, StoreStatus, StoreTask};
 pub use system::{
@@ -71,8 +71,6 @@ pub enum Error {
     Rejected(&'static str),
     /// De taak is deze runner onbekend.
     UnknownTask,
-    /// Er lopen al [`MAX_CONCURRENT_DOWNLOADS`] images; de taak blijft "queued".
-    Busy,
     /// De image-stroom klopt niet: geen lengte, te veel of te weinig bytes.
     Stream(&'static str),
     /// Een fout van de kern die geen plaatsingsfout is.
@@ -89,10 +87,6 @@ impl fmt::Display for Error {
             Error::NoCapacity(why) => write!(f, "runner: no capacity to place the task: {why}"),
             Error::Rejected(why) => write!(f, "hop driver: {why}"),
             Error::UnknownTask => f.write_str("runner: unknown task"),
-            Error::Busy => write!(
-                f,
-                "runner: {MAX_CONCURRENT_DOWNLOADS} downloads already running"
-            ),
             Error::Stream(why) => write!(f, "hop driver: image stream: {why}"),
             Error::System(e) => write!(f, "hop driver: {e}"),
             Error::Unsupported => f.write_str("runner: no image phase"),
