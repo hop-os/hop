@@ -147,7 +147,7 @@ own slot to `hop`, and the rest to `kern`.
 button), 200 lines each.
 
 Streams (`hop events`, `hop logs -f`) hold a connection thread on the node
-while they run, so a node allows only a few at once (4 on a host, 2 on
+while they run, so a node allows only a few at once (4 on a host, 3 on
 HopOS) and says so with a 503. Calls to the lease and state backend (S3)
 have one total deadline per call, not one per phase.
 

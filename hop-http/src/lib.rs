@@ -51,9 +51,8 @@ use leanhttp::{AsyncRead, AsyncWrite, Close, Conn, Exchange, Kept, Next, Outcome
 
 pub use applib::tcp::TcpConn;
 
-/// Hoe vaak een open stroom de eigenaar vraagt wat er bij kwam. De
-/// logregels komen per tik van de eigenaar (1 s) in de ring; een halve
-/// seconde houdt een tail vlot zonder de eigenaar te bestoken.
+/// Hoe vaak een open stroom de eigenaar vraagt wat er bij kwam. Een
+/// halve seconde houdt een tail vlot zonder de eigenaar te bestoken.
 pub const STREAM_POLL: Duration = Duration::from_millis(500);
 
 /// Na zoveel stilte schrijft een stroom een [`api::KEEPALIVE`]. Die houdt

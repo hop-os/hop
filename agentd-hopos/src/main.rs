@@ -64,7 +64,8 @@
 //! watchdog reset de node; geen herhaallus), en de weigeringen en
 //! degradaties `HOP_RESTART_FAIL`, `HOP_KERNEL_STATE_FAIL`, `HOP_ADOPT_SKIPPED`, `HOPOS_API_INSECURE`,
 //! `HOP_SNTP_FAIL`, `HOP_TLS_ENTROPY_WEAK`, `HOP_TLS_ENTROPY_HW`,
-//! `HOP_INIT_FAIL`, `HOP_JOB_REFUSED` (een job die de leader-API weigerde,
+//! `HOP_INIT_FAIL`, `HOP_UNHEALTHY` (een taak viel op zijn
+//! gezondheidscontrole), `HOP_JOB_REFUSED` (een job die de leader-API weigerde,
 //! zoals een vaste poort die zou rollen) en `HOP_DOWNLOAD_QUEUE_FULL`. In
 //! een cluster ook `HOP_CLUSTER`, `HOP_CLUSTER_JOIN`,
 //! `HOP_LEADER_LOADING`, `HOP_STATE_LOADED`, `HOP_LEADER_STOPPED`, en de

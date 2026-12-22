@@ -33,9 +33,9 @@ const LOG_LINE_MAX: usize = 512;
 
 /// Hoeveel regels de ringen van de systeemtaken `kern` en `hop` bewaren.
 ///
-/// Meer dan een app (50): de kern zet elke seconde een `HOPOS_TICK` op zijn
-/// console, en wie in het dashboard kijkt wat er net gebeurde, wil meer
-/// zien dan de laatste minuut ticks. Twee ringen van 200 regels van
+/// Meer dan een app (50): wie in het dashboard kijkt wat er net gebeurde, wil
+/// een hele start zien, ook als de kern elke seconde een `HOPOS_TICK` zegt
+/// (`hopos.tick=1`, standaard uit). Twee ringen van 200 regels van
 /// hoogstens 512 bytes is op het slechtste 200 KB, op een node met minstens
 /// 256 MB.
 pub const SYSTEM_LOG_LINES: usize = 200;
