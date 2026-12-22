@@ -52,7 +52,8 @@ impl<S: JobStore> Leader<S> {
         self.dirty = true;
     }
 
-    /// De snapshot als JSON: `{"updated": ..., "jobs": [...]}`.
+    /// De snapshot als JSON: `{"updated": ..., "jobs": [...]}`; `updated` is
+    /// voor wie het object in de bucket bekijkt.
     pub fn snapshot(&self, now: Time) -> Result<String> {
         let mut jobs = Vec::new();
         jobs.try_reserve_exact(self.store.jobs().len())
@@ -81,20 +82,12 @@ impl<S: JobStore> Leader<S> {
         };
         let v = json::parse(data)?;
         let obj = de::object(&v, "state")?;
-        let mut updated = Time::ZERO;
-        let mut jobs: Vec<Job> = Vec::new();
-        for (k, item) in obj.iter() {
-            match k {
-                "updated" => {
-                    let s = de::string(item, k)?;
-                    updated = Time::parse_rfc3339(&s)?;
-                }
-                "jobs" if !item.is_null() => {
-                    jobs = de::list(item, k, MAX_JOBS, |j| Job::from_value(j, false))?;
-                }
-                _ => {}
+        let jobs = match obj.get("jobs") {
+            Some(v) if !v.is_null() => {
+                de::list(v, "jobs", MAX_JOBS, |j| Job::from_value(j, false))?
             }
-        }
+            _ => Vec::new(),
+        };
         let mut stale: Vec<String> = Vec::new();
         for j in self.store.jobs() {
             if !jobs.iter().any(|s| s.name == j.name) {
@@ -107,7 +100,6 @@ impl<S: JobStore> Leader<S> {
         for j in jobs {
             self.store.put(j)?;
         }
-        self.store.set_state_time(updated);
         Ok(true)
     }
 }

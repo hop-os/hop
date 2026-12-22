@@ -23,7 +23,6 @@ fn with_store(jobs: &[Job]) -> Leader<MemStore> {
     for j in jobs {
         store.put(j.clone()).unwrap();
     }
-    store.set_state_time(NOW);
     Leader::new(store)
 }
 

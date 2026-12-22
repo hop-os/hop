@@ -109,11 +109,6 @@ impl<S: JobStore> Leader<S> {
         i64::try_from(self.store.jobs().len()).unwrap_or(i64::MAX)
     }
 
-    /// Het tijdstip van de laatst geladen snapshot.
-    pub fn state_time(&self) -> Time {
-        self.store.state_time()
-    }
-
     /// De geregistreerde agents, gesorteerd op id.
     pub fn agents(&self) -> &[Agent] {
         &self.agents

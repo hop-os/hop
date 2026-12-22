@@ -78,7 +78,6 @@ fn committed_state_boot_load() {
     assert!(l.load_committed_state(Some(snap.as_bytes())).unwrap());
     assert!(l.job("terug").is_some());
     assert!(l.job("spook").is_none());
-    assert_eq!(l.state_time(), NOW);
 
     let mut clean = leader();
     assert!(!clean.load_committed_state(None).unwrap());

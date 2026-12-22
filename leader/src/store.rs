@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use types::{Job, Time, TryClone};
+use types::{Job, TryClone};
 
 use crate::{Error, MAX_JOBS, Result};
 
@@ -29,12 +29,6 @@ pub trait JobStore {
 
     /// Haalt de job weg en geeft hem terug.
     fn remove(&mut self, name: &str) -> Option<Job>;
-
-    /// Het tijdstip van de laatst geladen snapshot.
-    fn state_time(&self) -> Time;
-
-    /// Zet het tijdstip van de laatst geladen snapshot.
-    fn set_state_time(&mut self, t: Time);
 
     /// Herschrijft alleen de prioriteit; `false` als de job niet (meer) bestaat.
     fn set_priority(&mut self, name: &str, priority: i64) -> bool {
@@ -63,7 +57,6 @@ pub trait JobStore {
 #[derive(Debug, Default)]
 pub struct MemStore {
     jobs: Vec<Job>,
-    state_time: Time,
 }
 
 impl MemStore {
@@ -101,21 +94,12 @@ impl JobStore for MemStore {
         let i = self.jobs.iter().position(|j| j.name == name)?;
         Some(self.jobs.remove(i))
     }
-
-    fn state_time(&self) -> Time {
-        self.state_time
-    }
-
-    fn set_state_time(&mut self, t: Time) {
-        self.state_time = t;
-    }
 }
 
 impl TryClone for MemStore {
     fn try_clone(&self) -> types::Result<Self> {
         Ok(Self {
             jobs: self.jobs.try_clone()?,
-            state_time: self.state_time,
         })
     }
 }

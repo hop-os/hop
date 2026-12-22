@@ -17,7 +17,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use types::json::{self, Value};
-use types::{Agent as AgentRecord, Job, Nanos, Telemetry, Time};
+use types::{Agent as AgentRecord, Job, Nanos, Telemetry};
 
 use crate::routes::{Lookup, Routes, value};
 use crate::{Request, Response, check_auth, reply, s};
@@ -60,8 +60,6 @@ pub trait Cluster {
     fn placed_agents(&self, name: &str) -> Vec<AgentRecord>;
     /// Of de settle-periode voorbij is.
     fn is_settled(&self) -> bool;
-    /// Wanneer de job-store het laatst veranderde.
-    fn state_time(&self) -> Time;
     /// Een agent gaf een taak terug (onplaatsbaar): boek de plaatsing af.
     fn mark_unplaced(&mut self, agent: &str, job: &str);
     /// De wachttijd van een geweigerde job is op die agent om: probeer hem weer.
@@ -582,21 +580,15 @@ fn agents<C: Cluster>(cluster: &C) -> Response {
     Response::json(200, &Value::Array(list))
 }
 
-fn jobs_value<C: Cluster>(cluster: &C) -> Option<Value> {
+fn jobs<C: Cluster>(cluster: &C) -> Response {
     let mut list = Vec::new();
     for j in cluster.jobs() {
-        let v = j.to_value().ok()?;
-        list.try_reserve(1).ok()?;
-        list.push(v);
+        match j.to_value() {
+            Ok(v) if list.try_reserve(1).is_ok() => list.push(v),
+            _ => return Response::empty(500),
+        }
     }
-    Some(Value::Array(list))
-}
-
-fn jobs<C: Cluster>(cluster: &C) -> Response {
-    match jobs_value(cluster) {
-        Some(v) => Response::json(200, &v),
-        None => Response::empty(500),
-    }
+    Response::json(200, &Value::Array(list))
 }
 
 fn register<C: Cluster>(cluster: &mut C, now: Nanos, req: &Request) -> Response {
@@ -620,19 +612,8 @@ fn register<C: Cluster>(cluster: &mut C, now: Nanos, req: &Request) -> Response 
         let msg = alloc::format!("agent {id} already registered with different endpoint");
         return Response::error(409, &msg);
     }
-    let mut t = String::new();
-    let _ = cluster.state_time().write_rfc3339(&mut t);
-    let Some(jobs) = jobs_value(cluster) else {
-        return Response::empty(500);
-    };
-    reply(
-        200,
-        [
-            ("status", s("registered")),
-            ("jobs", jobs),
-            ("state_time", s(&t)),
-        ],
-    )
+    // Alleen de status telt: de agent krijgt zijn werk als `POST /run`.
+    reply(200, [("status", s("registered"))])
 }
 
 /// Puur levensteken: id/endpoint/version in, "ok" uit. De job-lijsten die hier

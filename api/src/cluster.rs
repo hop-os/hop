@@ -196,10 +196,6 @@ impl<S: JobStore, T: Transport> Cluster for LeaderCluster<'_, S, T> {
         self.leader.is_settled()
     }
 
-    fn state_time(&self) -> Time {
-        self.leader.state_time()
-    }
-
     fn mark_unplaced(&mut self, agent: &str, job: &str) {
         let _ = self.leader.mark_unplaced(agent, job, self.net);
     }

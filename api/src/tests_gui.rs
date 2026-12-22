@@ -261,9 +261,6 @@ impl Cluster for OneJob {
     fn is_settled(&self) -> bool {
         true
     }
-    fn state_time(&self) -> types::Time {
-        types::Time(T0)
-    }
     fn retry(&mut self, _: &str, _: &str) {}
     fn mark_unplaced(&mut self, _: &str, _: &str) {}
     fn notify(&mut self, _: &str) {}
