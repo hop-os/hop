@@ -58,7 +58,7 @@ fn renew_lease_distinguishes_displaced_from_unreachable() {
 
 #[test]
 fn discovery_new() {
-    assert_eq!(d("192.168.1.10:8080", S30).node_addr(), "192.168.1.10:8080");
+    assert_eq!(d("192.168.1.10:8080", S30).owner, "192.168.1.10:8080");
 }
 
 #[test]
@@ -180,7 +180,8 @@ fn renew_lease_does_not_read() {
     let mut other = d("10.0.0.2:8080", S30);
     x.release_leadership(Some(&mut be));
     assert!(other.try_become_leader(Some(&mut be), NOW));
-    x.set_handle("stale".to_string(), 1);
+    x.handle = "stale".to_string();
+    x.generation = 1;
     assert_eq!(x.renew_lease(Some(&mut be), NOW), (false, true));
 }
 

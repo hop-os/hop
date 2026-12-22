@@ -180,19 +180,9 @@ impl Discovery {
         }
     }
 
-    /// Het leader-adres waarmee deze node zich meldt.
-    pub fn node_addr(&self) -> &str {
-        &self.owner
-    }
-
     /// Het tijdsbudget per backend-aanroep, afgeleid van de TTL.
     pub fn timeout_ms(&self) -> u64 {
         self.timeout_ms
-    }
-
-    /// Of we denken een lease te houden (een handle hebben).
-    pub fn holds_handle(&self) -> bool {
-        !self.handle.is_empty()
     }
 
     fn lease(&self, generation: u64, now: u64) -> LeaseState {
@@ -254,12 +244,6 @@ impl Discovery {
     /// Geeft de handle af om de lease te verwijderen; leeg als we niets houden.
     pub fn take_handle(&mut self) -> String {
         core::mem::take(&mut self.handle)
-    }
-
-    /// Zet de handle met de hand (tests en een overdracht na een kern-flip).
-    pub fn set_handle(&mut self, handle: String, generation: u64) {
-        self.handle = handle;
-        self.generation = generation;
     }
 
     fn claim<B: Backend>(&mut self, backend: &mut B, now: u64) -> Result {

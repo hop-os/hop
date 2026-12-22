@@ -502,7 +502,7 @@ async fn store_task(
         );
     }
     let mut svc = Service::new(bucket, &cluster);
-    let mut sys = KernSys::new(net.system_client(), 1);
+    let mut sys = KernSys::new(net.system_client());
     loop {
         match svc.serve_one(&mut sys).await {
             // Geen regel hier: elke regel op de console wekt deze wacht.
@@ -1057,7 +1057,7 @@ async fn resident(app: &'static App) {
         fail(app, EXIT_KERNEL, "clock", "no wall clock from the kernel").await;
     }
 
-    let mut sys = KernSys::new(net.system_client(), cfg.cores);
+    let mut sys = KernSys::new(net.system_client());
     // De init-jobs nu al, over de eigen verbinding: geclusterd zaait de
     // leider ze, alleen gebruikt een schone staat ze (hieronder).
     let mut specs = init_specs(app, &cfg, sys.conn_mut()).await;

@@ -78,7 +78,6 @@ pub struct Agent {
     settings: Settings,
     jobs: BTreeMap<String, Job>,
     tasks: BTreeMap<String, Entry>,
-    state_time: Time,
     leader_addr: String,
     lease_expires_at: Time,
     ids: Ids,
@@ -99,7 +98,6 @@ impl Agent {
             settings,
             jobs: BTreeMap::new(),
             tasks: BTreeMap::new(),
-            state_time: Time::ZERO,
             leader_addr: String::new(),
             lease_expires_at: Time::ZERO,
             ids,
@@ -114,11 +112,6 @@ impl Agent {
     /// De instellingen van de node.
     pub fn settings(&self) -> &Settings {
         &self.settings
-    }
-
-    /// Vervangt de gedetecteerde systeemgegevens (tests, en een node die later meet).
-    pub fn settings_mut(&mut self) -> &mut Settings {
-        &mut self.settings
     }
 
     /// Het node-id.
@@ -406,7 +399,6 @@ impl Agent {
                 self.remove_and_stop(&t);
             }
         }
-        self.keep_rollout_flag(&mut job);
         self.jobs.insert(job.name.clone(), job);
         self.insert_entry(task, true, refusals);
         self.begin_start(now, &id);
@@ -480,16 +472,6 @@ impl Agent {
             return Err("memory");
         }
         Ok(())
-    }
-
-    /// Een job die de leader stuurt, draagt de HUIDIGE deploying-vlag van de store.
-    ///
-    /// Deploying heeft één auteur, de update van de leader; op de leader-node IS
-    /// deze store die van de leader, en een dispatch naar onszelf die de payload
-    /// letterlijk opsloeg, schreef "deploying" terug over het "klaar" dat de
-    /// update net zette (traqqr 08-09-2026).
-    pub fn keep_rollout_flag(&self, job: &mut Job) {
-        job.deploying = self.jobs.get(&job.name).is_some_and(|cur| cur.deploying);
     }
 
     fn new_task(&mut self, now: Nanos, job: &Job) -> Result<Task> {
@@ -945,13 +927,10 @@ impl Agent {
     }
 
     /// Verwijdert een job en stopt al zijn taken; geeft het aantal.
-    pub fn delete_job(&mut self, now: Nanos, name: &str) -> usize {
+    pub fn delete_job(&mut self, name: &str) -> usize {
         self.jobs.remove(name);
         self.refused.remove(name);
         self.waits.remove(name);
-        // De klok mee: zonder deze bump geldt een sync-payload van vóór deze
-        // delete nog als nieuwer en importeert hij de job opnieuw (15-07).
-        self.state_time = Time(now);
         let n = self.stop_job_tasks(name);
         let job = String::from(name);
         self.push(Action::Notify {
@@ -1007,7 +986,8 @@ impl Agent {
     }
 
     /// Wanneer de volgende herstartpoging van een taak is, als er een wacht.
-    pub fn restart_pending(&self, id: &str) -> Option<Nanos> {
+    #[cfg(test)]
+    pub(crate) fn restart_pending(&self, id: &str) -> Option<Nanos> {
         self.tasks.get(id).and_then(|e| e.restart_at)
     }
 
@@ -1021,77 +1001,6 @@ impl Agent {
             }
         }
         counts
-    }
-
-    /// Slaat een job op (de leader die van een job op afstand hoort).
-    pub fn store_job(&mut self, now: Nanos, job: Job) -> Result {
-        if !self.jobs.contains_key(&job.name) && self.jobs.len() >= MAX_JOBS {
-            return Err(Error::TooManyJobs);
-        }
-        self.jobs.insert(job.name.clone(), job);
-        self.state_time = Time(now);
-        Ok(())
-    }
-
-    /// Schrijft alleen als de job nog bestaat, zodat een snapshot-herschrijving
-    /// een verwijderde job nooit laat herrijzen.
-    pub fn update_job(&mut self, now: Nanos, job: Job) -> bool {
-        match self.jobs.get_mut(&job.name) {
-            Some(slot) => {
-                *slot = job;
-                self.state_time = Time(now);
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Herschrijft alleen de prioriteit van een bestaande job.
-    pub fn set_job_priority(&mut self, now: Nanos, name: &str, priority: i64) -> bool {
-        match self.jobs.get_mut(name) {
-            Some(j) => {
-                j.priority = Some(priority);
-                self.state_time = Time(now);
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Herschrijft alleen de deploying-vlag van een bestaande job.
-    pub fn set_job_deploying(&mut self, now: Nanos, name: &str, deploying: bool) -> bool {
-        match self.jobs.get_mut(name) {
-            Some(j) => {
-                j.deploying = deploying;
-                self.state_time = Time(now);
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Verwijdert alleen de job-definitie.
-    pub fn delete_job_definition(&mut self, now: Nanos, name: &str) {
-        self.jobs.remove(name);
-        self.refused.remove(name);
-        self.state_time = Time(now);
-    }
-
-    /// Wanneer de job-store het laatst veranderde.
-    pub fn state_time(&self) -> Time {
-        self.state_time
-    }
-
-    /// Neemt jobs van de leader over (alleen zolang deze node leidt).
-    pub fn sync_jobs(&mut self, jobs: Vec<Job>, updated: Time) -> Result {
-        for job in jobs {
-            if !self.jobs.contains_key(&job.name) && self.jobs.len() >= MAX_JOBS {
-                return Err(Error::TooManyJobs);
-            }
-            self.jobs.insert(job.name.clone(), job);
-        }
-        self.state_time = updated;
-        Ok(())
     }
 
     /// Haalt een taak uit de staat.
@@ -1131,6 +1040,12 @@ impl Agent {
     #[cfg(test)]
     pub(crate) fn insert_task(&mut self, task: Task) {
         self.insert_entry(task, false, 0);
+    }
+
+    /// Zet een job rechtstreeks in de staat (tests).
+    #[cfg(test)]
+    pub(crate) fn insert_job(&mut self, job: Job) {
+        self.jobs.insert(job.name.clone(), job);
     }
 
     /// Een taak om te muteren (tests).

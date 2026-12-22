@@ -228,7 +228,7 @@ impl Cluster for OneJob {
     fn has_job(&self, name: &str) -> bool {
         self.jobs.iter().any(|j| j.name == name)
     }
-    fn update_job(&mut self, _: u64, _: types::Job) -> core::result::Result<(), ClusterError> {
+    fn update_job(&mut self, _: u64, _: types::Job) -> core::result::Result<(), String> {
         Ok(())
     }
     fn dispatch_job(&mut self, _: u64, job: types::Job) -> core::result::Result<(), String> {

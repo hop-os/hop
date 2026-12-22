@@ -14,7 +14,6 @@ use crate::{Error, JobStore as _, Leader, MemStore, Refusal, Transport as _};
 #[test]
 fn leader_new() {
     let l = leader();
-    assert_eq!(l.local_agent_id(), "local-agent");
     assert!(l.is_settled());
 }
 
@@ -23,7 +22,7 @@ fn leader_get_jobs() {
     let mut store = MemStore::new();
     store.put(job("job1", 1)).unwrap();
     store.put(job("job2", 1)).unwrap();
-    let l = Leader::new("local-agent".to_string(), store);
+    let l = Leader::new(store);
     assert_eq!(l.jobs().len(), 2);
 }
 
@@ -423,7 +422,7 @@ fn new_agent_joins_daemon_with_affinity() {
     store
         .put(with_affinity("darwin-only", -1, "node.os", "darwin"))
         .unwrap();
-    let mut l = Leader::new("leader".to_string(), store);
+    let mut l = Leader::new(store);
     let mut net = FakeNet::new();
     let ep = net.add("linux-node");
     net.get("linux-node").reject_affinity = true;
@@ -517,26 +516,4 @@ fn run_reply_maps_status_codes() {
     let _ = Time::ZERO;
     let mut net = FakeNet::new();
     assert!(net.tasks(&agent("x", "http://nowhere")).is_none());
-}
-
-// ---- De notify-route (`server.go` handleNotify, in v3 op de leider) ----
-
-#[test]
-fn leader_notify_topics() {
-    use crate::Event;
-    let mut l = leader();
-    l.notify("job:web:started");
-    l.notify("agent:a1");
-    assert_eq!(
-        l.drain_events(),
-        [
-            Event::Job("web".to_string()),
-            Event::Agent("a1".to_string())
-        ]
-    );
-    // Leeg, een lege naam of iets onbekends: kijk alles opnieuw.
-    for t in ["", "job:", "agent:", "iets"] {
-        l.notify(t);
-        assert_eq!(l.drain_events(), [Event::Status], "{t:?}");
-    }
 }

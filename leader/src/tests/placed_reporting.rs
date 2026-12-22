@@ -24,7 +24,7 @@ fn with_store(jobs: &[Job]) -> Leader<MemStore> {
         store.put(j.clone()).unwrap();
     }
     store.set_state_time(NOW);
-    Leader::new("leader".to_string(), store)
+    Leader::new(store)
 }
 
 /// Registreert een agent zonder nep: niemand antwoordt, alleen de telling telt.

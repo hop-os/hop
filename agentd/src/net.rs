@@ -123,7 +123,7 @@ impl Transport for Net<'_> {
 
     fn delete_job(&mut self, agent: &Agent, job: &str) {
         if self.ours(agent) {
-            self.agent.delete_job(self.now, job);
+            self.agent.delete_job(job);
             return;
         }
         let path = format!("/delete/{job}");

@@ -129,17 +129,6 @@ impl<S: JobStore> Leader<S> {
         Ok(())
     }
 
-    /// De taken van elke agent die antwoordde, per agent-id.
-    pub fn cluster_status(&self, net: &mut impl Transport) -> Result<Vec<(String, Vec<Task>)>> {
-        let mut out = Vec::new();
-        for a in &self.agents {
-            if let Some(tasks) = net.tasks(a) {
-                try_push(&mut out, (try_string(&a.id)?, tasks))?;
-            }
-        }
-        Ok(out)
-    }
-
     /// De taken van één job, alleen gevraagd aan de agents waar hij geplaatst is.
     ///
     /// Geeft per agent die antwoordde zijn taken van deze job; een onbekende

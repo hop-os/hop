@@ -670,7 +670,7 @@ impl<S: SystemApi + agent::Store, I: Images> Node<S, I> {
             // Afgetreden terwijl de staat onderweg was.
             return;
         }
-        let mut l = Leader::new(String::from(self.agent.id()), MemStore::new());
+        let mut l = Leader::new(MemStore::new());
         l.set_agent_timeout(c.node_dead);
         l.enable_settle(Time(now));
         let loaded = got.and_then(|s| {
@@ -748,7 +748,7 @@ impl<S: SystemApi + agent::Store, I: Images> Node<S, I> {
         // MPMC (Vyukov); de eigenaar leest hem hier leeg zonder waker, de
         // dispatch-taak blijft de enige die erop wacht.
         while c.dispatch.try_recv().is_some() {}
-        self.leader = Leader::new(String::from(self.agent.id()), MemStore::new());
+        self.leader = Leader::new(MemStore::new());
         if was {
             self.lines.push(String::from(
                 "hop: stepped down as leader HOP_LEADER_STOPPED",

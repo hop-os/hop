@@ -1,19 +1,17 @@
 //! `self_registration_test.go`: de leider is ook een agent in zijn eigen lijst.
 
-use std::string::ToString;
-
 use types::Map;
 
 use crate::testkit::*;
 use crate::{Leader, MemStore};
 
-fn named(id: &str) -> Leader<MemStore> {
-    Leader::new(id.to_string(), MemStore::new())
+fn fresh() -> Leader<MemStore> {
+    Leader::new(MemStore::new())
 }
 
 #[test]
 fn leader_registers_itself() {
-    let mut l = named("local-agent");
+    let mut l = fresh();
     let mut net = FakeNet::new();
     l.register_agent(
         agent("local-agent", "http://10.0.0.1:8080"),
@@ -30,7 +28,7 @@ fn leader_registers_itself() {
 
 #[test]
 fn leader_plus_follower_agents() {
-    let mut l = named("leader-node");
+    let mut l = fresh();
     let mut net = FakeNet::new();
     for (id, ep) in [
         ("leader-node", "http://10.0.0.1:8080"),
@@ -51,7 +49,7 @@ fn leader_plus_follower_agents() {
 fn leader_can_dispatch_to_itself() {
     // Go kon hier niet echt dispatchen (geen HTTP-server op 10.0.0.1); met
     // een nep-agent op het eigen id wel, en dat is de bedoeling van de test.
-    let mut l = named("leader-node");
+    let mut l = fresh();
     let mut net = FakeNet::new();
     join(&mut l, &mut net, "leader-node", NOW);
     assert_eq!(l.agents().len(), 1);
@@ -62,13 +60,12 @@ fn leader_can_dispatch_to_itself() {
 
 #[test]
 fn single_node_cluster_leader_is_only_agent() {
-    let mut l = named("solo-node");
+    let mut l = fresh();
     let mut net = FakeNet::new();
     join(&mut l, &mut net, "solo-node", NOW);
     assert!(l.heartbeat("solo-node", "", Default::default(), NOW));
     assert_eq!(l.agents().len(), 1);
     assert_eq!(l.agents()[0].id, "solo-node");
-    assert_eq!(l.local_agent_id(), "solo-node");
     // Leider én agent: hij plaatst op zichzelf.
     l.dispatch_job(job("solo-job", 1), &mut net).unwrap();
     assert_eq!(net.get("solo-node").task_count(), 1);

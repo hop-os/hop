@@ -267,7 +267,7 @@ impl<S: SystemApi + Store, I: Images> Node<S, I> {
         agent.set_leader_addr(&own_leader);
         Self {
             agent,
-            leader: Leader::new(cfg.node_id.clone(), MemStore::new()),
+            leader: Leader::new(MemStore::new()),
             runner: HopRunner::new(sys, attributes, LogPolicy::default()),
             images,
             // FLIP: Hop op HopOS kan de kern vervangen (crate::flip).
@@ -786,8 +786,7 @@ impl<S: SystemApi + Store, I: Images> Node<S, I> {
             now,
             relay: self.cluster.as_mut().map(Cluster::relay_mut),
         };
-        let mut cluster =
-            LeaderCluster::new(&mut self.leader, &mut net).with_events(&mut self.events);
+        let mut cluster = LeaderCluster::new(&mut self.leader, &mut net, &mut self.events);
         self.leader_api.handle(&mut cluster, now, req)
     }
 
@@ -1101,7 +1100,7 @@ impl<S: SystemApi + Store, I: Images> Node<S, I> {
             };
         }
         // In de rij van `/v1/events` mét het event, zoals een notify over
-        // de API (LeaderCluster::with_events); de leader zelf onthoudt alleen
+        // de API (LeaderCluster::new); de leader zelf onthoudt alleen
         // de naam.
         self.events
             .push_topic(&format!("job:{job}:{}", event.as_str()));

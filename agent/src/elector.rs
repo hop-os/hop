@@ -137,11 +137,6 @@ impl<O: LeaseOps> Elector<O> {
         &mut self.ops
     }
 
-    /// Of we denken de lease te houden.
-    pub fn is_holding(&self) -> bool {
-        self.holding
-    }
-
     /// De regels die de eigenaar nog op de log moet zetten.
     pub fn take_notes(&mut self) -> Vec<String> {
         core::mem::take(&mut self.notes)

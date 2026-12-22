@@ -15,31 +15,12 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
 
 use types::json::{self, Value};
 use types::{Agent as AgentRecord, Job, Nanos, Telemetry, Time};
 
 use crate::routes::{Lookup, Routes, value};
 use crate::{Request, Response, check_auth, reply, s};
-
-/// Een weigering van de leader bij een update.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ClusterError {
-    /// Er loopt al een update van deze job (409).
-    Locked,
-    /// Iets anders (500), met de reden.
-    Failed(String),
-}
-
-impl fmt::Display for ClusterError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ClusterError::Locked => f.write_str("job is locked by another operation"),
-            ClusterError::Failed(why) => f.write_str(why),
-        }
-    }
-}
 
 /// Wat de leader-API van de leader vraagt.
 pub trait Cluster {
@@ -63,7 +44,7 @@ pub trait Cluster {
     /// Of de job bestaat.
     fn has_job(&self, name: &str) -> bool;
     /// Rolt een update van een bestaande job uit.
-    fn update_job(&mut self, now: Nanos, job: Job) -> Result<(), ClusterError>;
+    fn update_job(&mut self, now: Nanos, job: Job) -> Result<(), String>;
     /// Plaatst een nieuwe job; een fout betekent "opgeslagen, nog niet geplaatst".
     fn dispatch_job(&mut self, now: Nanos, job: Job) -> Result<(), String>;
     /// De prioriteit voor een nieuwe job zonder eigen prioriteit (achteraan).
@@ -735,8 +716,7 @@ fn upsert<C: Cluster>(cluster: &mut C, now: Nanos, mut job: Job) -> Response {
                     ("policy", s(policy)),
                 ],
             ),
-            Err(ClusterError::Locked) => Response::error(409, "job is locked by another operation"),
-            Err(ClusterError::Failed(why)) => Response::error(500, &why),
+            Err(why) => Response::error(500, &why),
         };
     }
     let explicit = job.priority;

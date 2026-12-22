@@ -236,7 +236,7 @@ impl Transport for FakeNet {
 
 /// Een leider op agent `local`, zonder settle.
 pub(crate) fn leader() -> Leader<MemStore> {
-    Leader::new("local-agent".to_string(), MemStore::new())
+    Leader::new(MemStore::new())
 }
 
 /// Een job met naam en aantal.

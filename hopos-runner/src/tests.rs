@@ -28,7 +28,7 @@ fn bl<F: core::future::Future>(f: F) -> F::Output {
 
 fn sys() -> (Sys, FakeKern) {
     let k = FakeKern::new();
-    (KernSys::new(k.client(), 4), k)
+    (KernSys::new(k.client()), k)
 }
 
 pub(crate) fn spec(size: u64) -> StartSpec {

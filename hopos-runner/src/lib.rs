@@ -99,7 +99,6 @@ impl<D: sys::Dial, T: sys::Timer> Call for sys::Client<D, T> {
 #[derive(Debug)]
 pub struct KernSys<C> {
     call: C,
-    cores: u32,
     offsets: BTreeMap<Slot, u64>,
     last: BTreeMap<Slot, SlotStatus>,
     /// De vorige meetlat-stand per slot (idle-ns, wekken, kernklok): het
@@ -108,11 +107,10 @@ pub struct KernSys<C> {
 }
 
 impl<C: Call> KernSys<C> {
-    /// Een system-API over `call`; `cores` zijn de app-cores die de kern Hop biedt.
-    pub fn new(call: C, cores: u32) -> Self {
+    /// Een system-API over `call`.
+    pub fn new(call: C) -> Self {
         Self {
             call,
-            cores,
             offsets: BTreeMap::new(),
             last: BTreeMap::new(),
             samples: BTreeMap::new(),
@@ -308,10 +306,6 @@ pub fn slot_status_of(info: &SlotInfo) -> SlotStatus {
 }
 
 impl<C: Call> SystemApi for KernSys<C> {
-    fn num_cores(&self) -> u32 {
-        self.cores
-    }
-
     async fn start_slot(&mut self, spec: &StartSpec) -> Result<Slot, SysError> {
         let mounts = start_mounts::blob(spec)?;
         let env = env_blob(&spec.env);

@@ -107,7 +107,7 @@ fn call(op: u8, key: &str, path: &str) -> FakeStore {
 fn the_service_runs_the_store_demo_under_the_cluster_prefix() {
     use abi::hopabi::{OP_STORE_DROP, OP_STORE_LIST, OP_STORE_PULL, OP_STORE_PUSH};
     let k = FakeKern::new();
-    let mut sys = KernSys::new(k.client(), 4);
+    let mut sys = KernSys::new(k.client());
     let mut svc = Service::new(Some(RamBucket::default()), "hopos");
     assert_eq!(bl(svc.serve_one(&mut sys)).unwrap(), Served::Quiet);
     k.0.borrow_mut()
@@ -164,9 +164,8 @@ fn the_service_runs_the_store_demo_under_the_cluster_prefix() {
 fn refusals_are_loud_for_the_app() {
     use abi::hopabi::{OP_STORE_LIST, OP_STORE_PUSH, STATUS_ERROR};
     let k = FakeKern::new();
-    let mut sys = KernSys::new(k.client(), 4);
+    let mut sys = KernSys::new(k.client());
     let mut bare: Service<RamBucket> = Service::new(None, "hopos");
-    assert!(!bare.has_bucket());
     k.queue_store(call(OP_STORE_PUSH, "/x", "/x"));
     let o = done(bl(bare.serve_one(&mut sys)).unwrap());
     assert_eq!((o.status, o.why.as_str()), (StoreStatus::Error, NO_STORE));

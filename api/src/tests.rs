@@ -470,7 +470,7 @@ impl Cluster for FakeCluster {
     fn has_job(&self, name: &str) -> bool {
         self.jobs.iter().any(|j| j.name == name)
     }
-    fn update_job(&mut self, _: u64, job: types::Job) -> core::result::Result<(), ClusterError> {
+    fn update_job(&mut self, _: u64, job: types::Job) -> core::result::Result<(), String> {
         self.jobs.retain(|j| j.name != job.name);
         self.jobs.push(job);
         Ok(())
@@ -993,11 +993,11 @@ fn sse_event_format() {
 // de rij van de stroom, niet zonder (de leider zelf onthoudt alleen de naam).
 #[test]
 fn notify_with_event_type() {
-    let mut leader = ::leader::Leader::new(String::from("me"), ::leader::MemStore::new());
+    let mut leader = ::leader::Leader::new(::leader::MemStore::new());
     let mut net = NoNet;
     let mut log = EventLog::new();
     let start = log.seq();
-    let mut cluster = LeaderCluster::new(&mut leader, &mut net).with_events(&mut log);
+    let mut cluster = LeaderCluster::new(&mut leader, &mut net, &mut log);
     let (r, _) = LeaderApi::new(b"", "c").handle(
         &mut cluster,
         T0,

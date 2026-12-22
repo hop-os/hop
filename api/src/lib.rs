@@ -48,9 +48,7 @@ use types::de::ObjectBuilder;
 use types::json::{self, Value};
 
 pub use cluster::LeaderCluster;
-pub use leader::{
-    Cluster, ClusterError, LeaderApi, LeaderEffect, TasksScope, job_status_reply, tasks_reply,
-};
+pub use leader::{Cluster, LeaderApi, LeaderEffect, TasksScope, job_status_reply, tasks_reply};
 pub use node::{Effect, LogStream, NodeApi, PROXY_MAX_BODY, cors, cors_headers};
 pub use stream::{EVENT_LOG_CAP, EventLog, KEEPALIVE, PING, data_frame, is_follow, topic_frame};
 

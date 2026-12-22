@@ -658,7 +658,7 @@ fn clustered_on(k: &FakeKern) -> (TestNode, Queues) {
 }
 
 fn clustered_as(k: &FakeKern, cfg: &BootConfig) -> (TestNode, Queues) {
-    let sys = KernSys::new(k.client(), 4);
+    let sys = KernSys::new(k.client());
     let q = queues();
     let parts = ClusterParts {
         cfg: s3_cfg(),

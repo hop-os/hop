@@ -196,7 +196,7 @@ impl NodeApi {
             Route::Run => run(agent, now, req),
             Route::Flip => return self.flip(req),
             Route::Restart => return self.restart(req),
-            Route::Delete => delete(agent, now, req, value(&lr, "name")),
+            Route::Delete => delete(agent, req, value(&lr, "name")),
             Route::Stop => stop(agent, req, value(&lr, "name")),
             Route::StopTask => stop_task(agent, req, value(&lr, "id")),
         };
@@ -448,14 +448,14 @@ fn count(key: &'static str, n: usize) -> Response {
     )
 }
 
-fn delete(agent: &mut Agent, now: Nanos, req: &Request, name: &str) -> Response {
+fn delete(agent: &mut Agent, req: &Request, name: &str) -> Response {
     if req.method != Method::Delete {
         return Response::error(405, "method not allowed");
     }
     if name.is_empty() {
         return Response::error(400, "job name required");
     }
-    count("deleted", agent.delete_job(now, name))
+    count("deleted", agent.delete_job(name))
 }
 
 /// `/stop/{job}`: stopt de taken maar houdt de job (preemptie).

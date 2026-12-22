@@ -83,9 +83,6 @@ impl FakeSys {
 }
 
 impl SystemApi for FakeSys {
-    fn num_cores(&self) -> u32 {
-        self.num
-    }
     async fn start_slot(&mut self, spec: &StartSpec) -> Result<Slot, SysError> {
         if spec.cores.max(spec.pool_cores) > self.num {
             return Err(SysError::NoCapacity("insufficient physical cores".into()));

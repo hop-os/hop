@@ -122,8 +122,8 @@ fn resource_usage_collapses_sharegroup() {
     let mut web = job("web");
     web.cpu_shares = 2048;
     web.tags = map(&[("sharegroup", "web".to_string())]);
-    a.store_job(T0, web).unwrap();
-    a.store_job(T0, job("solo")).unwrap();
+    a.insert_job(web);
+    a.insert_job(job("solo"));
     for (id, name, cpu) in [
         ("w1", "web", 2048),
         ("w2", "web", 2048),
@@ -200,7 +200,7 @@ fn agent_start_job_runner_error() {
 fn agent_delete_job() {
     let mut a = agent();
     let id = run_ok(&mut a, T0, job("del"));
-    assert_eq!(a.delete_job(T0, "del"), 1);
+    assert_eq!(a.delete_job("del"), 1);
     let acts = a.take_actions();
     assert_eq!(stops(&acts), [id]);
     assert!(a.get_job("del").is_none());
@@ -223,21 +223,21 @@ fn agent_delete_job_with_multiple_tasks() {
     for _ in 0..3 {
         run_ok(&mut a, T0, job("multi"));
     }
-    assert_eq!(a.delete_job(T0, "multi"), 3);
+    assert_eq!(a.delete_job("multi"), 3);
     assert_eq!(stops(&a.take_actions()).len(), 3);
 }
 
 #[test]
 fn agent_delete_job_non_existent() {
     let mut a = agent();
-    assert_eq!(a.delete_job(T0, "nope"), 0);
+    assert_eq!(a.delete_job("nope"), 0);
 }
 
 #[test]
 fn delete_job_removes_tasks_before_stop() {
     let mut a = agent();
     let id = run_ok(&mut a, T0, job("order"));
-    a.delete_job(T0, "order");
+    a.delete_job("order");
     // Het record is weg vóór de runner-stop; de stop-actie draagt wat de runner nodig heeft.
     assert!(a.task(&id).is_none());
     assert!(matches!(
@@ -549,26 +549,6 @@ fn runner_never_sees_mismatched_artifact_on_restart() {
 // ---- agent_rollout_test.go / replace_test.go / poolhole_test.go -------------------
 
 #[test]
-fn keep_rollout_flag_follows_the_store() {
-    let mut a = agent();
-    let mut stored = job("r");
-    stored.deploying = false;
-    a.store_job(T0, stored).unwrap();
-    let mut incoming = job("r");
-    incoming.deploying = true;
-    a.keep_rollout_flag(&mut incoming);
-    assert!(!incoming.deploying);
-    a.set_job_deploying(T0, "r", true);
-    let mut again = job("r");
-    a.keep_rollout_flag(&mut again);
-    assert!(again.deploying);
-    let mut fresh = job("new");
-    fresh.deploying = true;
-    a.keep_rollout_flag(&mut fresh);
-    assert!(!fresh.deploying);
-}
-
-#[test]
 fn handle_run_replace_vervang_eigen_taak_binnen_volle_node() {
     let mut a = agent();
     let mut j = job("web");
@@ -642,7 +622,8 @@ fn a_system_core_takes_what_has_no_core_of_its_own() {
         [("wide".to_string(), "cpu"), ("classy".to_string(), "cpu")]
     );
     // Na een verwijdering zegt een nieuwe weigering het weer.
-    a.delete_job_definition(T0, "wide");
+    a.delete_job("wide");
+    a.take_actions();
     assert_eq!(a.run(T0, wide, false), Err(Error::NoCapacity));
     assert_eq!(refusals(&a.take_actions()).len(), 1);
     // Geheugen telt gewoon.
@@ -858,7 +839,7 @@ fn a_new_spec_or_a_delete_does_not_wait() {
     next.command = "other".into();
     refused(&mut a, T0, &next);
     assert_eq!(a.run(T0, next.clone(), false), Err(Error::Waiting));
-    a.delete_job(T0, "web");
+    a.delete_job("web");
     a.take_actions();
     assert!(
         notes(&a.tick(T0 + 60 * S)).is_empty(),
@@ -1333,8 +1314,13 @@ fn restart_task_grace_period_resets_count() {
 #[test]
 fn restart_task_job_not_found() {
     let mut a = agent();
-    let id = run_ok(&mut a, T0, job("r"));
-    a.delete_job_definition(T0, "r");
+    let id = String::from("wees");
+    a.insert_task(Task {
+        id: id.clone(),
+        job_name: "r".into(),
+        state: TaskState::Running,
+        ..Task::default()
+    });
     a.on_status(T0, &id, Status::Failed);
     assert!(a.task(&id).is_none());
 }
@@ -1363,7 +1349,7 @@ fn start_job_notify_with_health_check() {
 fn delete_job_notify() {
     let mut a = agent();
     run_ok(&mut a, T0, job("d"));
-    a.delete_job(T0, "d");
+    a.delete_job("d");
     assert!(notes(&a.take_actions()).contains(&("d".into(), Event::Stop)));
 }
 
@@ -1396,63 +1382,8 @@ fn crash_event_fired() {
 // ---- state_test.go -------------------------------------------------------------
 
 #[test]
-fn agent_store_and_get_job() {
-    let mut a = agent();
-    a.store_job(T0, job("s")).unwrap();
-    assert_eq!(a.get_job("s").unwrap().command, "./app");
-}
-
-#[test]
-fn agent_get_jobs() {
-    let mut a = agent();
-    a.store_job(T0, job("a")).unwrap();
-    a.store_job(T0, job("b")).unwrap();
-    assert_eq!(a.jobs().count(), 2);
-}
-
-#[test]
 fn agent_get_job_not_found() {
     assert!(agent().get_job("nope").is_none());
-}
-
-#[test]
-fn agent_store_job_overwrite() {
-    let mut a = agent();
-    a.store_job(T0, job("o")).unwrap();
-    let mut j = job("o");
-    j.command = "./v2".into();
-    a.store_job(T0, j).unwrap();
-    assert_eq!(a.get_job("o").unwrap().command, "./v2");
-    assert_eq!(a.jobs().count(), 1);
-}
-
-#[test]
-fn agent_sync_jobs() {
-    let mut a = agent();
-    a.sync_jobs(alloc::vec![job("x"), job("y")], Time(T0))
-        .unwrap();
-    assert_eq!(a.jobs().count(), 2);
-    assert_eq!(a.state_time(), Time(T0));
-}
-
-#[test]
-fn agent_get_state_time() {
-    assert!(agent().state_time().is_zero());
-}
-
-#[test]
-fn agent_state_time_updates_on_store_job() {
-    let mut a = agent();
-    a.store_job(T0, job("t")).unwrap();
-    assert_eq!(a.state_time(), Time(T0));
-}
-
-#[test]
-fn update_job_never_resurrects_deleted() {
-    let mut a = agent();
-    assert!(!a.update_job(T0, job("gone")));
-    assert!(a.get_job("gone").is_none());
-    assert!(!a.set_job_priority(T0, "gone", 1));
 }
 
 // ---- De overdracht (handoff.rs) -------------------------------------------------
@@ -1648,7 +1579,6 @@ fn tick_register_success_resets_state() {
         }]
     );
     l.on_reply(&mut d, &mut a, &reqs[0], Ok(()));
-    assert!(l.is_registered());
     assert_eq!(a.leader_addr(), "10.0.0.1:9080");
     assert_eq!(
         l.tick(&mut d, &mut a, 0),
@@ -1737,7 +1667,6 @@ fn tick_self_heartbeat_transport_fout_alleen_tellen() {
         l.on_reply(&mut d, &mut a, &r[0], Err(LinkError::Failed))
             .is_empty()
     );
-    assert_eq!(l.self_beat_fails(), 1);
     assert!(l.is_leading());
 }
 

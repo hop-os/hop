@@ -346,7 +346,7 @@ impl Node {
             http: &self.http,
             key: &self.key,
         };
-        let mut cluster = LeaderCluster::new(leader, &mut net).with_events(&mut self.events);
+        let mut cluster = LeaderCluster::new(leader, &mut net, &mut self.events);
         self.leader_api.handle(&mut cluster, now, req)
     }
 
@@ -607,7 +607,7 @@ impl Node {
                 let _ = l.mark_unplaced(&id, job, &mut net);
             }
             // In de rij van `/v1/events` mét het event, zoals een notify
-            // van een andere agent via de API (LeaderCluster::with_events).
+            // van een andere agent via de API (LeaderCluster::new).
             self.events
                 .push_topic(&format!("job:{job}:{}", event.as_str()));
             return;
@@ -758,7 +758,7 @@ impl Node {
         if self.leader.is_some() {
             return Vec::new();
         }
-        let mut l = Leader::new(String::from(self.agent.id()), MemStore::new());
+        let mut l = Leader::new(MemStore::new());
         l.set_agent_timeout(self.node_dead);
         if self.clustered {
             l.enable_settle(Time(now));

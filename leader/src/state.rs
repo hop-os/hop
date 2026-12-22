@@ -24,7 +24,6 @@ pub struct TaskRef {
 /// `agents` is strikt oplopend gesorteerd op id; dat is de deterministische
 /// round-robin-volgorde.
 pub struct Leader<S> {
-    pub(crate) local_agent_id: String,
     pub(crate) store: S,
     pub(crate) agents: Vec<Agent>,
     /// agentID naar jobnaam naar aantal instanties.
@@ -43,9 +42,8 @@ pub struct Leader<S> {
 
 impl<S: JobStore> Leader<S> {
     /// Een leider zonder settle-periode (meteen reconcilen), over `store`.
-    pub fn new(local_agent_id: String, store: S) -> Self {
+    pub fn new(store: S) -> Self {
         Self {
-            local_agent_id,
             store,
             agents: Vec::new(),
             placed: Map::new(),
@@ -91,24 +89,9 @@ impl<S: JobStore> Leader<S> {
         self.settled
     }
 
-    /// Wanneer de settle-periode afloopt, zodat de adapter dan [`Leader::tick`] roept.
-    pub fn settle_deadline(&self) -> Option<Time> {
-        self.settle_at
-    }
-
-    /// Het id van de agent op deze node.
-    pub fn local_agent_id(&self) -> &str {
-        &self.local_agent_id
-    }
-
     /// De store.
     pub fn store(&self) -> &S {
         &self.store
-    }
-
-    /// Geeft de store terug als het leiderschap eindigt.
-    pub fn into_store(self) -> S {
-        self.store
     }
 
     /// Alle jobs.
@@ -144,27 +127,6 @@ impl<S: JobStore> Leader<S> {
     /// De wachtende meldingen voor `/v1/events`; de rij is daarna leeg.
     pub fn drain_events(&mut self) -> Vec<Event> {
         self.events.drain()
-    }
-
-    /// Een melding van buiten (`POST /v1/notify`): `job:<naam>[:<event>]`,
-    /// `agent:<id>`, of iets anders (ook leeg) voor "kijk alles opnieuw".
-    ///
-    /// Het `<event>`-achtervoegsel valt weg: een [`Event`] zegt wát er
-    /// veranderde, niet hoe, en een abonnee haalt de rest zelf op.
-    pub fn notify(&mut self, topic: &str) {
-        if let Some(rest) = topic.strip_prefix("job:") {
-            let name = rest.split_once(':').map_or(rest, |(n, _)| n);
-            if !name.is_empty() {
-                self.events.job(name);
-                return;
-            }
-        } else if let Some(id) = topic.strip_prefix("agent:")
-            && !id.is_empty()
-        {
-            self.events.agent(id);
-            return;
-        }
-        self.events.status();
     }
 
     /// Een levensteken van agent `id`. `false` voor een onbekende agent: de

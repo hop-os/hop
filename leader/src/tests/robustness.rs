@@ -12,7 +12,7 @@ use crate::testkit::*;
 use crate::{Leader, MemStore};
 
 fn cluster(ids: &[&str], timeout: Nanos) -> (Leader<MemStore>, FakeNet) {
-    let mut l = Leader::new("leader".to_string(), MemStore::new());
+    let mut l = Leader::new(MemStore::new());
     l.set_agent_timeout(timeout);
     let mut net = FakeNet::new();
     for id in ids {

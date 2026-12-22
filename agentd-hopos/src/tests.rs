@@ -94,7 +94,7 @@ fn cfg_with(extra: &[(&'static str, &'static str)]) -> BootConfig {
 
 fn node() -> (TestNode, FakeKern) {
     let k = FakeKern::new();
-    let sys = KernSys::new(k.client(), 4);
+    let sys = KernSys::new(k.client());
     let mut images = BTreeMap::new();
     images.insert(String::from("http://images/web.elf"), ELF.to_vec());
     (Node::new(&cfg(), sys, MemImages::new(images), T0), k)
@@ -284,7 +284,7 @@ fn post_a_job_and_the_kernel_places_it() {
 fn placed_for_a_flip(flip_ok: bool) -> (TestNode, FakeKern) {
     let k = FakeKern::new();
     k.0.borrow_mut().flip_ok = flip_ok;
-    let sys = KernSys::new(k.client(), 4);
+    let sys = KernSys::new(k.client());
     let mut images = BTreeMap::new();
     images.insert(String::from("http://images/web.elf"), ELF.to_vec());
     images.insert(
@@ -361,7 +361,7 @@ fn placed_matches_the_agent(n: &mut TestNode) {
 fn a_replaced_artifact_is_what_the_next_placement_gets() {
     const NEW: &[u8] = b"\x7fELF-the-new-web-app";
     let k = FakeKern::new();
-    let sys = KernSys::new(k.client(), 4);
+    let sys = KernSys::new(k.client());
     let mut files = BTreeMap::new();
     files.insert(String::from("http://images/web.elf"), ELF.to_vec());
     let images = MemImages::new(files);
@@ -403,7 +403,7 @@ fn a_full_kernel_gives_the_task_back() {
     // maximum aantal slots), en Hop geeft de taak terug.
     let k = FakeKern::new();
     k.0.borrow_mut().memory = 16 << 20;
-    let sys = KernSys::new(k.client(), 4);
+    let sys = KernSys::new(k.client());
     let mut images = BTreeMap::new();
     images.insert(String::from("http://images/web.elf"), ELF.to_vec());
     let mut n = Node::new(&cfg(), sys, MemImages::new(images), T0);
@@ -422,7 +422,7 @@ fn a_full_kernel_gives_the_task_back() {
 #[test]
 fn a_missing_artifact_frees_the_reservation() {
     let k = FakeKern::new();
-    let sys = KernSys::new(k.client(), 4);
+    let sys = KernSys::new(k.client());
     let mut n = Node::new(&cfg(), sys, MemImages::new(BTreeMap::new()), T0);
     http(&mut n, Port::Leader, wire("POST", "/v1/jobs", JOB));
     let lines = n.take_lines();
@@ -558,7 +558,7 @@ fn a_fresh_resident_stops_what_the_kernel_still_runs() {
     // Een nieuwe Hop over dezelfde kern zonder staat (een koude boot): de
     // bewoner in slot 1 is van niemand en gaat weg.
     k.0.borrow_mut().state.clear();
-    let sys = KernSys::new(k.client(), 4);
+    let sys = KernSys::new(k.client());
     let mut again = Node::new(&cfg(), sys, MemImages::new(BTreeMap::new()), T0);
     assert_eq!(restore(&mut again, &k, T0), Ok(Kept::Clean));
     block_on(again.sweep_strays()).unwrap();
@@ -585,7 +585,7 @@ fn the_sweep_has_no_slot_limit() {
         };
         k.0.borrow_mut().slots.insert(slot, placed);
     }
-    let sys = KernSys::new(k.client(), 4);
+    let sys = KernSys::new(k.client());
     let mut n = Node::new(&cfg(), sys, MemImages::new(BTreeMap::new()), T0);
     assert_eq!(restore(&mut n, &k, T0), Ok(Kept::Clean));
     block_on(n.sweep_strays()).unwrap();
@@ -667,7 +667,7 @@ fn the_api_answers_while_an_image_streams() {
     image[..4].copy_from_slice(b"\x7fELF");
     let k = FakeKern::new();
     k.0.borrow_mut().yield_reads = true;
-    let sys = KernSys::new(k.client(), 4);
+    let sys = KernSys::new(k.client());
     let mut files = BTreeMap::new();
     files.insert(String::from("http://images/web.elf"), image);
     files.insert(String::from("http://images/api.elf"), ELF.to_vec());
@@ -749,7 +749,7 @@ fn a_stopped_task_cancels_its_download() {
     let mut image = alloc::vec![0u8; SIZE];
     image[..4].copy_from_slice(b"\x7fELF");
     let k = FakeKern::new();
-    let sys = KernSys::new(k.client(), 4);
+    let sys = KernSys::new(k.client());
     let mut files = BTreeMap::new();
     files.insert(String::from("http://images/web.elf"), image);
     let files = Rc::new(RefCell::new(files));
@@ -1150,7 +1150,7 @@ const SECOND: u64 = types::time::SECOND;
 /// Een node met web geplaatst in slot 1, en een nieuw image van Hop op de server.
 fn placed_for_a_restart() -> (TestNode, FakeKern) {
     let k = FakeKern::new();
-    let sys = KernSys::new(k.client(), 4);
+    let sys = KernSys::new(k.client());
     let mut n = Node::new(&cfg(), sys, MemImages::new(restart_images()), T0);
     http(&mut n, Port::Leader, wire("POST", "/v1/jobs", JOB));
     assert!(k.0.borrow().slots[&1].placed);
@@ -1181,12 +1181,12 @@ where
     S: runner::SystemApi + agent::Store,
     I: Images,
 {
-    let state = block_on(crate::read_state(&mut KernSys::new(k.client(), 4)))?;
+    let state = block_on(crate::read_state(&mut KernSys::new(k.client())))?;
     block_on(n.restore(state, now))
 }
 
 fn next_hop(k: &FakeKern) -> TestNode {
-    let sys = KernSys::new(k.client(), 4);
+    let sys = KernSys::new(k.client());
     let mut n = Node::new(&cfg(), sys, MemImages::new(restart_images()), T0);
     n.take_lines();
     n
@@ -1679,7 +1679,7 @@ fn a_kernel_that_refuses_set_clock_stops_hop() {
     use crate::sntp::apply;
     let k = FakeKern::new();
     k.0.borrow_mut().clock_refused = true;
-    let mut sys = KernSys::new(k.client(), 1);
+    let mut sys = KernSys::new(k.client());
     // De kern mag hem nooit weigeren.
     let set = block_on(apply(&mut sys, &sample(), 2_000));
     assert!(matches!(set, Err(runner::SysError::Refused(_))), "{set:?}");
@@ -1689,7 +1689,7 @@ fn a_kernel_that_refuses_set_clock_stops_hop() {
 fn a_silent_kernel_on_set_clock_stops_hop() {
     use crate::sntp::apply;
     let k = FakeKern::new();
-    let mut sys = KernSys::new(k.client(), 1);
+    let mut sys = KernSys::new(k.client());
     // Geen antwoord (de client herhaalt één keer, dus twee calls weg): bij
     // de start en daarna hetzelfde, een fout (besluit H1).
     k.0.borrow_mut().drop_calls = 2;
@@ -1710,7 +1710,7 @@ fn a_restarted_hop_trusts_the_clock_its_predecessor_set() {
     // dus zijn staat zegt het, en de volgende meet niet eerst zelf.
     let (mut n, k) = placed_for_a_restart();
     block_on(n.on_stop(T0 + SECOND));
-    let state = block_on(crate::read_state(&mut KernSys::new(k.client(), 4)));
+    let state = block_on(crate::read_state(&mut KernSys::new(k.client())));
     assert!(
         state.unwrap().unwrap().clock,
         "the kernel's clock is trusted, no SNTP first"

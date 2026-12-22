@@ -128,11 +128,6 @@ impl<B: Bucket> Service<B> {
         }
     }
 
-    /// Heeft deze node een bucket?
-    pub fn has_bucket(&self) -> bool {
-        self.bucket.is_some()
-    }
-
     /// Eén lange wacht (`NEXT_STORE` met `NEXT_STORE_LOGS`): een opdracht
     /// handelt hij af, nieuws op de console geeft hij door. Een fout van de
     /// kern (geen verbinding, een kern zonder rij) gaat naar de aanroeper.

@@ -101,7 +101,6 @@ pub struct Election {
     registered: bool,
     last_leader: String,
     fail_count: u32,
-    self_beat_fails: u32,
     out: Vec<Request>,
 }
 
@@ -114,7 +113,6 @@ impl Election {
             registered: false,
             last_leader: String::new(),
             fail_count: 0,
-            self_beat_fails: 0,
             out: Vec::new(),
         }
     }
@@ -125,18 +123,9 @@ impl Election {
     }
 
     /// Het aantal opeenvolgende mislukte ticks.
-    pub fn fail_count(&self) -> u32 {
+    #[cfg(test)]
+    pub(crate) fn fail_count(&self) -> u32 {
         self.fail_count
-    }
-
-    /// Het aantal opeenvolgende mislukte self-heartbeats.
-    pub fn self_beat_fails(&self) -> u32 {
-        self.self_beat_fails
-    }
-
-    /// Of we bij de leader geregistreerd zijn.
-    pub fn is_registered(&self) -> bool {
-        self.registered
     }
 
     /// Het adres van onze eigen leader-API.
@@ -329,7 +318,6 @@ impl Election {
             // registreren op hetzelfde adres, zonder de lock-store te vragen.
             (Request::Heartbeat { .. }, Err(LinkError::NotRegistered)) => self.registered = false,
             (Request::Heartbeat { .. }, Err(LinkError::Failed)) => self.leader_failed(disc, agent),
-            (Request::SelfHeartbeat { .. }, Ok(())) => self.self_beat_fails = 0,
             // Onze eigen leader-API is bereikbaar maar vergat ons (een agent-timeout
             // tijdens een storing). GEMETEN 13-08 op een LicheeRV: zonder deze tak
             // riep een node 70+ heartbeats lang "not registered" zonder te herstellen.
@@ -337,15 +325,9 @@ impl Election {
                 let leader = leader.clone();
                 self.emit(Request::SelfRegister { leader });
             }
-            // Transportfout op de eigen API: geen leiderschapsprobleem (de lease is
-            // net vernieuwd), dus alleen tellen, zichtbaar maken, niet reageren.
-            (Request::SelfHeartbeat { .. }, Err(LinkError::Failed)) => {
-                self.self_beat_fails = self.self_beat_fails.saturating_add(1);
-            }
-            (Request::SelfRegister { .. }, Ok(())) => self.self_beat_fails = 0,
-            (Request::SelfRegister { .. }, Err(_)) => {
-                self.self_beat_fails = self.self_beat_fails.saturating_add(1);
-            }
+            // Een transportfout op de eigen API is geen leiderschapsprobleem: de
+            // lease is net vernieuwd.
+            (Request::SelfHeartbeat { .. } | Request::SelfRegister { .. }, _) => {}
             (Request::StartLeader | Request::StopLeader, _) => {}
         }
         core::mem::take(&mut self.out)

@@ -18,9 +18,7 @@
 //! meldt en die nog van niemand is.
 //!
 //! JSON, omdat `types` die vorm al draagt (API en clusterstaat): een tweede
-//! codering zou een tweede plek zijn om een veld te vergeten. `state_time`
-//! gaat NIET mee: dat is de leeftijd van de laatste synchronisatie van déze
-//! agent, en een geërfde tijdstempel liet de volgende denken dat hij al bij is.
+//! codering zou een tweede plek zijn om een veld te vergeten.
 //!
 //! Wat de agent niet bezit, reist mee zonder dat hij het leest: op een
 //! standalone node de gecommitte staat van de leader in hetzelfde proces,

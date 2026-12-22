@@ -233,12 +233,7 @@ pub enum Streamed {
 /// runner is generiek over hem ([`crate::HopRunner<S>`]), en dat was hij al:
 /// één kern per node, dus één monomorfe runner en geen vtable.
 ///
-/// [`SystemApi::num_cores`] blijft synchroon: het gaat niet over de draad (de
-/// cores komen uit de env van het slot).
 pub trait SystemApi {
-    /// Het aantal bruikbare app-cores: de enige capaciteit waar Hop tegen plant.
-    fn num_cores(&self) -> u32;
-
     /// `START_SLOT`: reserveert een slot voor een image van
     /// `spec.image_size` bytes; de kern kiest het slot en geeft het terug.
     fn start_slot(&mut self, spec: &StartSpec) -> impl Future<Output = Result<Slot, SysError>>;

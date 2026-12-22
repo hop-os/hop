@@ -17,37 +17,31 @@ use alloc::vec::Vec;
 use leader::{JobStore, Leader, Transport};
 use types::{Agent, Job, Map, Nanos, Telemetry, Time, TryClone, try_string};
 
-use crate::{Cluster, ClusterError, EventLog};
+use crate::{Cluster, EventLog};
 
 /// Een leider plus zijn verbinding met de agents, als [`Cluster`] voor [`crate::LeaderApi`].
 pub struct LeaderCluster<'a, S, T> {
     leader: &'a mut Leader<S>,
     net: &'a mut T,
-    events: Option<&'a mut EventLog>,
+    events: &'a mut EventLog,
 }
 
 impl<'a, S: JobStore, T: Transport> LeaderCluster<'a, S, T> {
-    /// Leent `leader` en `net` voor één verzoek.
-    pub fn new(leader: &'a mut Leader<S>, net: &'a mut T) -> Self {
+    /// Leent `leader` en `net` voor één verzoek; de meldingen van `POST
+    /// /v1/notify` gaan naar `events`.
+    ///
+    /// Niet naar de rij van de leider: die bewaart van
+    /// `job:<naam>:<event>` alleen de naam (een [`leader::Event`] zegt wát er
+    /// veranderde), maar `/v1/events` geeft zoals in Go een
+    /// `task`-gebeurtenis met het event erbij. De eigen meldingen van de
+    /// leider (registraties, plaatsingen) komen via
+    /// [`Leader::drain_events`] in dezelfde rij.
+    pub fn new(leader: &'a mut Leader<S>, net: &'a mut T, events: &'a mut EventLog) -> Self {
         Self {
             leader,
             net,
-            events: None,
+            events,
         }
-    }
-
-    /// Stuurt de meldingen van `POST /v1/notify` naar `log` in plaats van
-    /// naar de rij van de leider.
-    ///
-    /// Waarom: de leider bewaart van `job:<naam>:<event>` alleen de naam
-    /// (een [`leader::Event`] zegt wát er veranderde), maar `/v1/events`
-    /// geeft zoals in Go een `task`-gebeurtenis met het event erbij. De
-    /// eigen meldingen van de leider (registraties, plaatsingen) komen via
-    /// [`Leader::drain_events`] in dezelfde rij.
-    #[must_use]
-    pub fn with_events(mut self, log: &'a mut EventLog) -> Self {
-        self.events = Some(log);
-        self
     }
 }
 
@@ -137,11 +131,8 @@ impl<S: JobStore, T: Transport> Cluster for LeaderCluster<'_, S, T> {
         self.leader.job(name).is_some()
     }
 
-    fn update_job(&mut self, _now: Nanos, job: Job) -> Result<(), ClusterError> {
-        // Nooit `Locked`: met één eigenaar lopen er geen twee updates tegelijk.
-        self.leader
-            .update_job(job, self.net)
-            .map_err(|e| ClusterError::Failed(text(&e)))
+    fn update_job(&mut self, _now: Nanos, job: Job) -> Result<(), String> {
+        self.leader.update_job(job, self.net).map_err(|e| text(&e))
     }
 
     fn dispatch_job(&mut self, _now: Nanos, job: Job) -> Result<(), String> {
@@ -218,10 +209,7 @@ impl<S: JobStore, T: Transport> Cluster for LeaderCluster<'_, S, T> {
     }
 
     fn notify(&mut self, topic: &str) {
-        match self.events.as_deref_mut() {
-            Some(log) => log.push_topic(topic),
-            None => self.leader.notify(topic),
-        }
+        self.events.push_topic(topic);
     }
 }
 
@@ -282,7 +270,8 @@ mod tests {
         target: &str,
         body: &str,
     ) -> Response {
-        let mut c = LeaderCluster::new(l, net);
+        let mut events = EventLog::new();
+        let mut c = LeaderCluster::new(l, net, &mut events);
         LeaderApi::new(b"", "test-cluster")
             .handle(&mut c, T0, &Request::new(method, target, body.as_bytes()))
             .0
@@ -294,7 +283,7 @@ mod tests {
 
     #[test]
     fn register_dispatch_status_through_real_leader() {
-        let mut l = Leader::new("a1".to_string(), MemStore::new());
+        let mut l = Leader::new(MemStore::new());
         let mut net = Net::default();
 
         // Registreren, met een telling voor een job die de leider nog niet kent.
@@ -399,7 +388,7 @@ mod tests {
 
     #[test]
     fn register_conflict_and_priority_patch_through_real_leader() {
-        let mut l = Leader::new("a1".to_string(), MemStore::new());
+        let mut l = Leader::new(MemStore::new());
         let mut net = Net::default();
         let reg = |id: &str, ep: &str| alloc::format!(r#"{{"id":"{id}","endpoint":"{ep}"}}"#);
         assert_eq!(

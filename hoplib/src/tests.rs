@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use api::{Cluster, ClusterError, LeaderApi, LeaderEffect, Method};
+use api::{Cluster, LeaderApi, LeaderEffect, Method};
 
 const KEY: &str = "secret123";
 
@@ -42,9 +42,9 @@ impl Cluster for FakeCluster {
     fn has_job(&self, name: &str) -> bool {
         self.jobs.iter().any(|j| j.name == name)
     }
-    fn update_job(&mut self, _: u64, job: types::Job) -> core::result::Result<(), ClusterError> {
+    fn update_job(&mut self, _: u64, job: types::Job) -> core::result::Result<(), String> {
         if job.name == "locked" {
-            return Err(ClusterError::Locked);
+            return Err("job is locked by another operation".into());
         }
         self.jobs.retain(|j| j.name != job.name);
         self.jobs.push(job);
@@ -416,7 +416,7 @@ fn apply_create_update_pending_locked() {
         .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "status 409: job is locked by another operation"
+        "status 500: job is locked by another operation"
     );
 
     let empty = Job::default();

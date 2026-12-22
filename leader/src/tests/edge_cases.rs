@@ -4,13 +4,11 @@
 //! doen hetzelfde met een vlag: `down` is een agent die niet (of te laat)
 //! antwoordt, `run_status` een vaste status op `/run`.
 
-use std::string::ToString;
-
+use types::Map;
 use types::time::{MILLISECOND, SECOND};
-use types::{Map, Task, TaskState};
 
+use crate::DEFAULT_AGENT_TIMEOUT;
 use crate::testkit::*;
-use crate::{DEFAULT_AGENT_TIMEOUT, JobStore as _};
 
 #[test]
 fn leader_check_dead_agents() {
@@ -67,29 +65,6 @@ fn leader_agent_timeout_configurable() {
 }
 
 #[test]
-fn leader_get_cluster_status_with_failing_agent() {
-    let mut l = leader();
-    let mut net = FakeNet::new();
-    join(&mut l, &mut net, "working-agent", NOW);
-    join(&mut l, &mut net, "failing-agent", NOW);
-    net.get("working-agent").tasks.push(Task {
-        id: "task-1".to_string(),
-        state: TaskState::Running,
-        ..Task::default()
-    });
-    // Go antwoordde met een 500; voor de leider is dat "geen antwoord".
-    net.get("failing-agent").down = true;
-
-    let status = l.cluster_status(&mut net).unwrap();
-    assert!(status.iter().any(|(id, _)| id == "working-agent"));
-    assert!(
-        !status
-            .iter()
-            .any(|(id, tasks)| id == "failing-agent" && !tasks.is_empty())
-    );
-}
-
-#[test]
 fn leader_dispatch_with_http_timeout() {
     let mut l = leader();
     let mut net = FakeNet::new();
@@ -117,12 +92,4 @@ fn leader_delete_job_not_found() {
     let mut l = leader();
     let mut net = FakeNet::new();
     l.delete_job("nonexistent-job", &mut net).unwrap();
-}
-
-#[test]
-fn leader_empty_cluster_status() {
-    let l = leader();
-    let mut net = FakeNet::new();
-    assert!(l.cluster_status(&mut net).unwrap().is_empty());
-    assert!(l.store().jobs().is_empty());
 }

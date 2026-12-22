@@ -78,7 +78,7 @@ impl Transport for Local<'_> {
 
     fn delete_job(&mut self, agent: &Agent, job: &str) {
         if self.ours(agent) {
-            self.agent.delete_job(self.now, job);
+            self.agent.delete_job(job);
         } else if let Some(r) = self.relay.as_deref_mut() {
             r.delete_job(agent, job);
         }

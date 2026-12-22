@@ -135,7 +135,8 @@ impl<S: SystemApi> HopRunner<S> {
     }
 
     /// Het aantal kooien dat deze runner bezit.
-    pub fn cages_in_use(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn cages_in_use(&self) -> usize {
         self.in_use.len()
     }
 

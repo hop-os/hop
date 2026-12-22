@@ -13,7 +13,7 @@ use crate::{Leader, MemStore};
 #[test]
 fn leader_restart_reject_unknown_heartbeat() {
     // Fase 1: twintig taken over vier agents.
-    let mut leader1 = Leader::new("agent-0".to_string(), MemStore::new());
+    let mut leader1 = Leader::new(MemStore::new());
     let mut net = FakeNet::new();
     for i in 0..4 {
         join(&mut leader1, &mut net, &format!("agent-{i}"), NOW);
@@ -25,7 +25,7 @@ fn leader_restart_reject_unknown_heartbeat() {
     assert_eq!(before.iter().sum::<usize>(), 20);
 
     // Fase 2 en 3: de leider valt weg; een nieuwe erft de store, met settle.
-    let mut leader2 = Leader::new("agent-0".to_string(), leader1.into_store());
+    let mut leader2 = Leader::new(leader1.store);
     leader2.settle(300 * MILLISECOND, NOW);
     assert!(rejoin(&mut leader2, &mut net, "agent-0", NOW));
 
@@ -52,7 +52,7 @@ fn leader_restart_reject_unknown_heartbeat() {
 
 #[test]
 fn agent_restart_within_timeout_placed_stale() {
-    let mut l = Leader::new("leader".to_string(), MemStore::new());
+    let mut l = Leader::new(MemStore::new());
     // Lang genoeg dat de herstartende agent niet dood verklaard wordt.
     l.set_agent_timeout(30 * SECOND);
     let mut net = FakeNet::new();
