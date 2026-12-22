@@ -643,44 +643,21 @@ fn heartbeat<C: Cluster>(cluster: &mut C, now: Nanos, req: &Request) -> Response
 /// zo staat, en dezelfde zin als regel op het log ([`LeaderEffect::Log`]).
 /// Zonder policy is een vaste poort recreate ([`Job::policy`]).
 fn apply<C: Cluster>(cluster: &mut C, now: Nanos, req: &Request) -> (Response, LeaderEffect) {
-    let job = match admit(req) {
-        Ok(job) => job,
-        Err(r) => return (r, LeaderEffect::None),
+    let none = |r| (r, LeaderEffect::None);
+    let Ok(mut job) = Job::from_json(&req.body) else {
+        return none(Response::error(400, "invalid json"));
     };
-    if let Err(e) = job.check_probe().and_then(|()| job.check_rollable()) {
+    if job.name.is_empty() {
+        return none(Response::error(400, "name required"));
+    }
+    // Dezelfde regels als voor de init-jobs (`leader::decode_init_jobs`).
+    job.apply_hop_shorthand();
+    if let Err(e) = job.check_runnable().and_then(|()| job.check_rollable()) {
         let why = alloc::format!("{e}");
         let line = alloc::format!("hop: {why} HOP_JOB_REFUSED");
         return (Response::error(400, &why), LeaderEffect::Log(line));
     }
-    (upsert(cluster, now, job), LeaderEffect::None)
-}
-
-/// Leest de job uit het verzoek en toetst of er iets te draaien valt; een
-/// fout is het antwoord.
-fn admit(req: &Request) -> Result<Job, Response> {
-    let Ok(mut job) = Job::from_json(&req.body) else {
-        return Err(Response::error(400, "invalid json"));
-    };
-    if job.name.is_empty() {
-        return Err(Response::error(400, "name required"));
-    }
-    // Eén artifact zonder command en zonder image kan alleen de hop-driver zijn:
-    // het artifact IS het programma. Zelfde afkorting als de init-jobs.
-    if job.driver.is_none()
-        && job.command.is_empty()
-        && job.image.is_empty()
-        && job.artifacts.len() == 1
-    {
-        job.driver = Some(types::Driver::Hop);
-    }
-    let hop_image = job.driver == Some(types::Driver::Hop) && !job.artifacts.is_empty();
-    if job.command.is_empty() && job.image.is_empty() && !hop_image {
-        return Err(Response::error(
-            400,
-            "command or image required (or driver \"hop\" with at least one artifact)",
-        ));
-    }
-    Ok(job)
+    none(upsert(cluster, now, job))
 }
 
 /// Werkt een bestaande job bij, of dispatcht een nieuwe.

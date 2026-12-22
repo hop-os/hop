@@ -82,7 +82,7 @@ pub async fn check<C: Connect, R: Resolve, N: Nap>(
             let limit = nap.nap(Duration::from_nanos(*timeout));
             Outcome::Tcp(within(client.reach(ip, *port), limit).await == Some(true))
         }
-        // De API weigert een file-check voor een hop-job (`Job::check_probe`).
+        // De API weigert een file-check voor een hop-job (`Job::check_runnable`).
         Probe::File { .. } => Outcome::File(None),
     }
 }

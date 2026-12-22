@@ -303,7 +303,7 @@ impl Job {
 
     /// Toetst of de health check op zijn runner kan. Een `file`-check leest een
     /// bestand op de host, en een app op HopOS heeft geen host.
-    pub fn check_probe(&self) -> Result {
+    fn check_probe(&self) -> Result {
         let file = |hc: &HealthCheck| hc.kind == Some(CheckType::File);
         if self.driver() == Driver::Hop && self.health_check.as_ref().is_some_and(file) {
             return Err(Error::Invalid {
