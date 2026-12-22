@@ -14,7 +14,7 @@ use hostnet::{Call as HttpCall, Http, Open};
 
 use crate::{
     AgentInfo, AgentTasks, Applied, Backoff, Call, Capacity, Client, Error, Event, Events, Job,
-    JobStatus, Leader, MAX_BODY, Reason, Request, Response, Result, Status, Task,
+    JobStatus, Leader, MAX_BODY, Reason, Request, Response, Result, Status,
 };
 
 /// De termijn per fase van een gewone aanroep (verbinden, kop, elke lees).
@@ -111,42 +111,20 @@ impl Agent {
         self.run(self.client.job(name))
     }
 
-    /// De taken per agent: `/v1/tasks` bij de leader, en bij een leader
-    /// zonder die route elke agent zelf (een agent die faalt, staat er met
-    /// `tasks: None` in, zoals een `unreachable` van de leader).
+    /// De taken per agent (`/v1/tasks`); een agent die de leader niet op tijd
+    /// antwoordde, staat er met `tasks: None` in.
     pub fn tasks(&self) -> Result<Vec<AgentTasks>> {
-        if let Some(all) = self.run(self.client.tasks())? {
-            return Ok(all);
-        }
-        let agents = self.agents()?;
-        let mut out = Vec::new();
-        out.try_reserve_exact(agents.len())
-            .map_err(|_| Error::OutOfMemory)?;
-        for a in agents {
-            let tasks: Option<Vec<Task>> = self.run(self.client.agent_tasks(&a)).ok();
-            out.push(AgentTasks { agent: a.id, tasks });
-        }
-        Ok(out)
+        self.run(self.client.tasks())
     }
 
-    /// De agents en taken van één job: `/v1/jobs/{naam}/status`, en bij
-    /// een leader zonder die route [`Agent::tasks`] gefilterd op de job.
+    /// De agents en taken van één job (`/v1/jobs/{naam}/status`).
     pub fn job_status(&self, name: &str) -> Result<JobStatus> {
-        if let Some(st) = self.run(self.client.job_status(name))? {
-            return Ok(st);
-        }
-        let all = self.tasks()?;
-        let agents = self.agents()?;
-        Ok(JobStatus::from_tasks(name, agents, all))
+        self.run(self.client.job_status(name))
     }
 
-    /// De capaciteit van `agent`: via de leader, en bij een leader zonder
-    /// die doorgifte bij de agent zelf.
+    /// De capaciteit van `agent`, via de leader.
     pub fn capacity(&self, agent: &AgentInfo) -> Result<Capacity> {
-        match self.run(self.client.capacity(agent))? {
-            Some(c) => Ok(c),
-            None => self.run(self.client.agent_capacity(agent)),
-        }
+        self.run(self.client.capacity(agent))
     }
 
     /// Wie er leidt (`/leader` van de lokale agent).

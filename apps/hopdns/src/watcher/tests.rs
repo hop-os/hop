@@ -240,7 +240,7 @@ impl Sim {
                 Action::Refresh(Refresh::Jobs(jobs)) => {
                     for job in jobs {
                         self.hop.job_calls.push(job.clone());
-                        let st = JobStatus::from_tasks(&job, self.hop.agents(), self.hop.tasks());
+                        let st = status_of(&job, self.hop.agents(), self.hop.tasks());
                         let u = self.w.refreshed_job(&job, &st, None).unwrap();
                         u.apply(&mut self.cache).unwrap();
                     }
@@ -474,4 +474,19 @@ fn own_node_tasks_get_their_slot_address() {
         tasks: None,
     }];
     assert!(build_jobs(&agents, &silent, None).unwrap().is_empty());
+}
+
+/// Het antwoord van de leader op `/v1/jobs/{naam}/status`: alleen de taken van
+/// de job, en alleen de agents waar hij staat.
+fn status_of(name: &str, agents: Vec<AgentInfo>, all: Vec<AgentTasks>) -> JobStatus {
+    let mine = |mut a: AgentTasks| {
+        let mut ts = a.tasks.take()?;
+        ts.retain(|t| t.job_name == name);
+        a.tasks = Some(ts).filter(|ts| !ts.is_empty());
+        a.tasks.is_some().then_some(a)
+    };
+    let tasks: Vec<AgentTasks> = all.into_iter().filter_map(mine).collect();
+    let on = |a: &AgentInfo| tasks.iter().any(|t| t.agent == a.id);
+    let agents = agents.into_iter().filter(on).collect();
+    JobStatus { agents, tasks }
 }

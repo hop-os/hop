@@ -29,7 +29,7 @@ use leanhttp::{AsyncRead, AsyncWrite, Close, Header, IoError, Target};
 
 use crate::{
     AgentInfo, AgentTasks, Applied, Backoff, Call, Capacity, Client, Error, Event, Events, Job,
-    JobStatus, Leader, MAX_BODY, Reason, Request, Response, Result, Status, Task,
+    JobStatus, Leader, MAX_BODY, Reason, Request, Response, Result, Status,
 };
 
 /// De termijn van verbinden en van de antwoordkop.
@@ -287,42 +287,20 @@ impl<D: Dialer, N: Nap> Agent<D, N> {
         self.run(self.client.job(name)).await
     }
 
-    /// De taken per agent: `/v1/tasks` bij de leader, en bij een leader
-    /// zonder die route elke agent zelf (een agent die faalt, staat er met
-    /// `tasks: None` in).
+    /// De taken per agent (`/v1/tasks`); een agent die de leader niet op tijd
+    /// antwoordde, staat er met `tasks: None` in.
     pub async fn tasks(&self) -> Result<Vec<AgentTasks>> {
-        if let Some(all) = self.run(self.client.tasks()).await? {
-            return Ok(all);
-        }
-        let agents = self.agents().await?;
-        let mut out = Vec::new();
-        out.try_reserve_exact(agents.len())
-            .map_err(|_| Error::OutOfMemory)?;
-        for a in agents {
-            let tasks: Option<Vec<Task>> = self.run(self.client.agent_tasks(&a)).await.ok();
-            out.push(AgentTasks { agent: a.id, tasks });
-        }
-        Ok(out)
+        self.run(self.client.tasks()).await
     }
 
-    /// De agents en taken van één job: `/v1/jobs/{naam}/status`, en bij
-    /// een leader zonder die route [`Agent::tasks`] gefilterd op de job.
+    /// De agents en taken van één job (`/v1/jobs/{naam}/status`).
     pub async fn job_status(&self, name: &str) -> Result<JobStatus> {
-        if let Some(st) = self.run(self.client.job_status(name)).await? {
-            return Ok(st);
-        }
-        let all = self.tasks().await?;
-        let agents = self.agents().await?;
-        Ok(JobStatus::from_tasks(name, agents, all))
+        self.run(self.client.job_status(name)).await
     }
 
-    /// De capaciteit van `agent`: via de leader, en bij een leader zonder
-    /// die doorgifte bij de agent zelf.
+    /// De capaciteit van `agent`, via de leader.
     pub async fn capacity(&self, agent: &AgentInfo) -> Result<Capacity> {
-        match self.run(self.client.capacity(agent)).await? {
-            Some(c) => Ok(c),
-            None => self.run(self.client.agent_capacity(agent)).await,
-        }
+        self.run(self.client.capacity(agent)).await
     }
 
     /// Wie er leidt (`/leader` van de lokale agent).

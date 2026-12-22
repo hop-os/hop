@@ -138,24 +138,28 @@ fn to_api(req: &Request) -> api::Request {
     r
 }
 
+/// Voert de rondgang van `/v1/tasks` en `/v1/jobs/{naam}/status` uit: node-1
+/// heeft twee taken, de rest zwijgt.
+fn tour(r: api::Response, effect: LeaderEffect) -> api::Response {
+    let LeaderEffect::Tasks { agents, scope } = effect else {
+        return r;
+    };
+    let results: Vec<(String, Option<Vec<Task>>)> = agents
+        .into_iter()
+        .map(|(id, _)| {
+            let tasks =
+                (id == "node-1").then(|| vec![task("t1", "api", 31000), task("t2", "db", 31001)]);
+            (id, tasks)
+        })
+        .collect();
+    scope.reply(&results)
+}
+
 /// Het antwoord van de echte leader-API (met taken voor een rondgang).
 fn leader(c: &mut FakeCluster, key: &str, req: &Request) -> Response {
     let api = LeaderApi::new(key.as_bytes(), "prod");
     let (r, effect) = api.handle(c, 0, &to_api(req));
-    let r = match effect {
-        LeaderEffect::Tasks { agents, scope } => {
-            let results: Vec<(String, Option<Vec<Task>>)> = agents
-                .into_iter()
-                .map(|(id, _)| {
-                    let tasks = (id == "node-1")
-                        .then(|| vec![task("t1", "api", 31000), task("t2", "db", 31001)]);
-                    (id, tasks)
-                })
-                .collect();
-            scope.reply(&results)
-        }
-        _ => r,
-    };
+    let r = tour(r, effect);
     Response {
         status: r.status,
         body: r.body,
@@ -256,8 +260,6 @@ fn requests_have_the_right_shape() {
     assert!(open.status().unwrap().request().headers.is_empty());
 
     let agent = &cluster().agents[0];
-    let t = c.agent_tasks(agent).unwrap();
-    assert_eq!(t.request().url, "http://10.0.0.1:7878/tasks");
     let cap = c.capacity(agent).unwrap();
     assert_eq!(
         cap.request().url,
@@ -328,57 +330,36 @@ fn agents_jobs_and_one_job() {
 fn tasks_by_agent_and_the_unreachable() {
     let mut cl = cluster();
     let call = client().tasks().unwrap();
-    let all = call
-        .parse(&leader(&mut cl, KEY, call.request()))
-        .unwrap()
-        .unwrap();
+    let all = call.parse(&leader(&mut cl, KEY, call.request())).unwrap();
     let n1 = all.iter().find(|a| a.agent == "node-1").unwrap();
     let tasks = n1.tasks.as_ref().unwrap();
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].ports.get("http"), Some(&31000));
     let n2 = all.iter().find(|a| a.agent == "node-2").unwrap();
     assert_eq!(n2.tasks, None);
-    // Een leader zonder /v1/tasks: de terugval.
-    let old = reply(404, r#"{"error":"not found"}"#);
-    assert_eq!(call.parse(&old).unwrap(), None);
 }
 
 #[test]
-fn job_status_and_its_fallback() {
-    // De vorm van Go's handleJobStatus (en van hop na alpha.10).
+fn job_status_from_go_and_from_the_leader_api() {
+    // De vorm van Go's handleJobStatus .
     let call = client().job_status("api").unwrap();
     let body = r#"{"agents":[{"id":"node-1","endpoint":"http://10.0.0.1:7878","version":"3.0.0","last_seen":"0001-01-01T00:00:00Z"}],"tasks_by_agent":{"node-1":[{"id":"t1","job_name":"api","driver":"exec","ports":{"http":31000},"pid":0,"state":"running","started_at":"0001-01-01T00:00:00Z","restart_count":0,"last_failed_at":"0001-01-01T00:00:00Z","next_restart_at":"0001-01-01T00:00:00Z","cpu_percent":0,"mem_percent":0}]}}"#;
-    let st = call.parse(&reply(200, body)).unwrap().unwrap();
+    let st = call.parse(&reply(200, body)).unwrap();
     assert_eq!(st.agents[0].id, "node-1");
     assert_eq!(st.tasks[0].tasks.as_ref().unwrap()[0].id, "t1");
     // Een onbekende job: beide null, zoals Go.
     let st = call
         .parse(&reply(200, r#"{"agents":null,"tasks_by_agent":null}"#))
-        .unwrap()
         .unwrap();
     assert!(st.agents.is_empty() && st.tasks.is_empty());
     // De leader van hop zelf: alleen node-1, alleen de taken van api.
     let mut cl = cluster();
     let r = leader(&mut cl, KEY, call.request());
-    let st = call.parse(&r).unwrap().unwrap();
+    let st = call.parse(&r).unwrap();
     assert_eq!(st.agents.len(), 1);
     assert_eq!(st.agents[0].id, "node-1");
     let mine = st.tasks[0].tasks.as_ref().unwrap();
     assert_eq!((mine.len(), mine[0].id.as_str()), (1, "t1"));
-    // Hop tot en met alpha.10: 404, en de terugval filtert /v1/tasks.
-    let old = reply(404, r#"{"error":"not found"}"#);
-    assert_eq!(call.parse(&old).unwrap(), None);
-    let t = client().tasks().unwrap();
-    let all = t
-        .parse(&leader(&mut cl, KEY, t.request()))
-        .unwrap()
-        .unwrap();
-    let st = JobStatus::from_tasks("api", cluster().agents, all);
-    assert_eq!(st.agents.len(), 1);
-    assert_eq!(st.agents[0].id, "node-1");
-    let mine = st.tasks[0].tasks.as_ref().unwrap();
-    assert_eq!(mine.len(), 1);
-    assert_eq!(mine[0].job_name, "api");
 }
 
 #[test]
@@ -437,24 +418,16 @@ fn delete_is_a_204() {
 // --- De agent-routes, letterlijk zoals api/src/node.rs ze schrijft. ---
 
 #[test]
-fn capacity_direct_and_via_the_leader() {
+fn capacity_via_the_leader() {
     let body = r#"{"cpu_cores":4,"memory_bytes":8589934592,"cpu_used_shares":1024,"memory_used_bytes":536870912,"tasks_running":2,"attributes":{"node.arch":"arm64"}}"#;
     let a = &cluster().agents[0];
-    let direct = client().agent_capacity(a).unwrap();
-    let cap = direct.parse(&reply(200, body)).unwrap();
+    let via = client().capacity(a).unwrap();
+    let cap = via.parse(&reply(200, body)).unwrap();
     assert_eq!(cap.cpu_cores, 4);
     assert_eq!(cap.memory_bytes, 8 << 30);
     assert_eq!(cap.cpu_used_shares, 1024);
     assert_eq!(cap.tasks_running, 2);
     assert_eq!(cap.attributes.get("node.arch").unwrap(), "arm64");
-
-    let via = client().capacity(a).unwrap();
-    assert_eq!(via.parse(&reply(200, body)).unwrap(), Some(cap));
-    // Een oude leader: terugval. Een onbekende agent: een fout.
-    assert_eq!(
-        via.parse(&reply(404, r#"{"error":"not found"}"#)).unwrap(),
-        None
-    );
     let err = via
         .parse(&reply(404, r#"{"error":"agent not found"}"#))
         .unwrap_err();

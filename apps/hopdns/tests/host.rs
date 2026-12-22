@@ -3,9 +3,8 @@
 //!
 //! Go's SSE-toetsen draaiden tegen een `httptest`-server; hun logica staat
 //! naam voor naam in de simulatie van `src/watcher/tests.rs`. Deze toets
-//! bewijst de draad eromheen: hoplib's host-agent (status, agents, tasks,
-//! de terugval van `/v1/jobs/{naam}/status` op een 404 zoals Hop t/m
-//! alpha.10), de SSE-lezer, de berichten naar de server-thread, en het
+//! bewijst de draad eromheen: hoplib's host-agent (status, agents, tasks
+//! en `/v1/jobs/{naam}/status`), de SSE-lezer, de berichten naar de server-thread, en het
 //! antwoord op de socket.
 
 #![cfg(feature = "std")]
@@ -94,6 +93,24 @@ fn read_path(conn: &mut TcpStream) -> Option<String> {
     head.split(' ').nth(1).map(String::from)
 }
 
+/// De taken van de jobs die `want` kiest, op agent1.
+fn tasks_of(jobs: &[(&str, Vec<(&str, &str)>)], want: impl Fn(&str) -> bool) -> String {
+    let tasks: Vec<String> = jobs
+        .iter()
+        .filter(|(job, _)| want(job))
+        .flat_map(|(job, ts)| {
+            ts.iter().map(move |(id, state)| {
+                format!(r#"{{"id":"{id}","job_name":"{job}","state":"{state}"}}"#)
+            })
+        })
+        .collect();
+    let agent = r#"{"id":"agent1","endpoint":"http://10.9.8.7:8080"}"#;
+    format!(
+        r#"{{"agents":[{agent}],"tasks_by_agent":{{"agent1":[{}]}}}}"#,
+        tasks.join(",")
+    )
+}
+
 fn route(path: &str, jobs: &[(&str, Vec<(&str, &str)>)]) -> (&'static str, String) {
     match path {
         "/v1/status" => (
@@ -104,19 +121,10 @@ fn route(path: &str, jobs: &[(&str, Vec<(&str, &str)>)]) -> (&'static str, Strin
             "200 OK",
             r#"[{"id":"agent1","endpoint":"http://10.9.8.7:8080"}]"#.into(),
         ),
-        "/v1/tasks" => {
-            let tasks: Vec<String> = jobs
-                .iter()
-                .flat_map(|(job, ts)| {
-                    ts.iter().map(move |(id, state)| {
-                        format!(r#"{{"id":"{id}","job_name":"{job}","state":"{state}"}}"#)
-                    })
-                })
-                .collect();
-            (
-                "200 OK",
-                format!(r#"{{"tasks_by_agent":{{"agent1":[{}]}}}}"#, tasks.join(",")),
-            )
+        "/v1/tasks" => ("200 OK", tasks_of(jobs, |_| true)),
+        _ if path.starts_with("/v1/jobs/") => {
+            let name = path["/v1/jobs/".len()..].trim_end_matches("/status");
+            ("200 OK", tasks_of(jobs, |job| job == name))
         }
         _ => ("404 Not Found", r#"{"error":"not found"}"#.into()),
     }
@@ -173,8 +181,7 @@ fn host_daemon_end_to_end() {
     assert_eq!(m.a_records().collect::<Vec<_>>(), [agent_ip]);
     assert_eq!(ask(&sock, "nope.hop.local").rcode(), 3);
 
-    // Een nieuwe job via een melding: de job-route geeft 404, hoplib valt
-    // terug op agents plus tasks.
+    // Een nieuwe job via een melding.
     hop.send(Cmd::SetJob("api", vec![("t3", "running")]))
         .unwrap();
     hop.send(Cmd::Event("job", r#"{"name":"api"}"#.into()))

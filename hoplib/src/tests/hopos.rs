@@ -40,10 +40,7 @@ fn answer(req: &[u8]) -> Vec<u8> {
     }
     let mut cl = cluster();
     let (resp, effect) = LeaderApi::new(KEY.as_bytes(), "prod").handle(&mut cl, 0, &r);
-    let resp = match effect {
-        LeaderEffect::Tasks { .. } => api::Response::error(404, "not found"),
-        _ => resp,
-    };
+    let resp = tour(resp, effect);
     let mut out = alloc::format!(
         "HTTP/1.1 {} X\r\nContent-Length: {}\r\n\r\n",
         resp.status,

@@ -159,8 +159,7 @@ fn fixed_json_through_the_collector_to_text() {
               "last_failed_at":"0001-01-01T00:00:00Z","next_restart_at":"0001-01-01T00:00:00Z",
               "cpu_percent":1.5,"mem_percent":12.25}]},
             "unreachable":["n2"]}"#,
-    )
-    .unwrap();
+    );
     let cap = parse(
         c.capacity(&agents[0]),
         br#"{"cpu_cores":3,"memory_bytes":3221225472,"cpu_used_shares":1536,
@@ -179,7 +178,10 @@ fn fixed_json_through_the_collector_to_text() {
         agents,
         jobs,
         tasks,
-        capacities: vec![("hopos-qemu".to_string(), cap), ("n2".to_string(), None)],
+        capacities: vec![
+            ("hopos-qemu".to_string(), Some(cap)),
+            ("n2".to_string(), None),
+        ],
         status: Some(status),
         leader: Some(leader),
     };

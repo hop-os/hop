@@ -16,8 +16,7 @@
 //!
 //! Waarom via de leader: een agent staat vaak op een adres dat de CLI niet
 //! ziet (het slot-LAN van HopOS, een privénet achter de leader), en de
-//! leader bereikt ze allemaal. Een oudere leader zonder die routes (404)
-//! krijgt de oude weg: de agents direct, op hun adres uit `/v1/agents`.
+//! leader bereikt ze allemaal.
 
 #![cfg_attr(
     test,
@@ -282,18 +281,9 @@ fn get_agents(c: &Client) -> Result<Vec<Agent>, String> {
 /// De taken per agent-id; een agent die niet antwoordt, staat er met zijn fout in.
 type AgentTasks = Vec<(String, Result<Vec<Task>, String>)>;
 
-/// De taken van het cluster in één aanroep bij de leader (`GET /v1/tasks`,
-/// Go's `clusterTasks`); een leader zonder die route (404) krijgt de oude
-/// weg langs de agents zelf.
+/// De taken van het cluster in één aanroep bij de leader (`GET /v1/tasks`).
 fn cluster_tasks(c: &Client) -> Result<AgentTasks, String> {
-    let url = format!("{}/v1/tasks", client::base(&c.leader));
-    let r = c.call("GET", &url, None)?;
-    if r.status == 404 {
-        let agents = get_agents(c)?;
-        return Ok(direct_tasks(c, &agents));
-    }
-    let r = client::check(r)?;
-    parse_tasks_by_agent(&r.body)
+    parse_tasks_by_agent(&c.leader("GET", "/v1/tasks", None)?.body)
 }
 
 /// Het antwoord van `/v1/tasks`: `tasks_by_agent`, en `unreachable` als fout per agent.
@@ -322,19 +312,6 @@ pub(crate) fn parse_tasks_by_agent(body: &[u8]) -> Result<AgentTasks, String> {
         }
     }
     Ok(out)
-}
-
-/// De oude weg: elke agent zelf om zijn taken vragen.
-fn direct_tasks(c: &Client, agents: &[Agent]) -> AgentTasks {
-    agents
-        .iter()
-        .map(|a| {
-            let tasks = c
-                .agent_at(&a.endpoint, "GET", "/tasks", None)
-                .and_then(|r| list(&r.body, "tasks", Task::from_value));
-            (a.id.clone(), tasks)
-        })
-        .collect()
 }
 
 /// De placed-tellers uit `/v1/status`.
@@ -550,7 +527,7 @@ fn agent_details(c: &Client, a: &Agent) -> Result<(), String> {
     }
     println!("LastSeen: {}", clock(a.last_seen));
     println!();
-    let r = match capacity(c, a) {
+    let r = match c.leader("GET", &format!("/v1/agents/{}/capacity", a.id), None) {
         Ok(r) => r,
         Err(e) => {
             println!("Capacity: (unavailable - {e})");
@@ -586,17 +563,6 @@ fn agent_details(c: &Client, a: &Agent) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// De capaciteit van een agent: via de doorgifte van de leader, en bij een
-/// leader zonder die route (404) bij de agent zelf.
-fn capacity(c: &Client, a: &Agent) -> Result<hostnet::Reply, String> {
-    let url = format!("{}/v1/agents/{}/capacity", client::base(&c.leader), a.id);
-    let r = c.call("GET", &url, None)?;
-    if r.status == 404 && !String::from_utf8_lossy(&r.body).contains("agent not found") {
-        return c.agent_at(&a.endpoint, "GET", "/capacity", None);
-    }
-    client::check(r)
 }
 
 /// De vlaggen van `hop logs`.

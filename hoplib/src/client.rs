@@ -183,10 +183,7 @@ impl Client {
     }
 
     /// `GET /v1/jobs/{naam}/status`: de agents en taken van één job.
-    ///
-    /// `None` is een leader zonder die route (404; hop tot en met
-    /// v3.0.0-alpha.10): lees dan [`Client::tasks`] en filter op de job.
-    pub fn job_status(&self, name: &str) -> Result<Call<Option<JobStatus>>> {
+    pub fn job_status(&self, name: &str) -> Result<Call<JobStatus>> {
         let mut path = try_string("/v1/jobs/")?;
         try_push_str(&mut path, name)?;
         try_push_str(&mut path, "/status")?;
@@ -194,36 +191,16 @@ impl Client {
     }
 
     /// `GET /v1/tasks`: de taken per agent in één aanroep bij de leader.
-    ///
-    /// `None` is een leader zonder die route (404): vraag dan elke agent
-    /// zelf met [`Client::agent_tasks`], zoals de CLI.
-    pub fn tasks(&self) -> Result<Call<Option<Vec<AgentTasks>>>> {
+    pub fn tasks(&self) -> Result<Call<Vec<AgentTasks>>> {
         self.get("/v1/tasks", |r, _| model::parse_tasks_by_agent(r))
     }
 
-    /// `GET {endpoint}/tasks`: de taken van één agent, rechtstreeks.
-    pub fn agent_tasks(&self, agent: &AgentInfo) -> Result<Call<Vec<types::Task>>> {
-        let base = normalize(&agent.endpoint)?;
-        let req = self.request_at(&base, "GET", "/tasks", Vec::new())?;
-        Ok(Call::new(req, |r, _| model::parse_task_list(r)))
-    }
-
     /// `GET /v1/agents/{id}/capacity`: de capaciteit van een agent via de leader.
-    ///
-    /// `None` is een leader zonder die doorgifte (404 zonder "agent not
-    /// found"): vraag de agent dan zelf met [`Client::agent_capacity`].
-    pub fn capacity(&self, agent: &AgentInfo) -> Result<Call<Option<Capacity>>> {
+    pub fn capacity(&self, agent: &AgentInfo) -> Result<Call<Capacity>> {
         let mut path = try_string("/v1/agents/")?;
         try_push_str(&mut path, &agent.id)?;
         try_push_str(&mut path, "/capacity")?;
-        self.get(&path, |r, _| model::parse_capacity_via_leader(r))
-    }
-
-    /// `GET {endpoint}/capacity`: de capaciteit van één agent, rechtstreeks.
-    pub fn agent_capacity(&self, agent: &AgentInfo) -> Result<Call<Capacity>> {
-        let base = normalize(&agent.endpoint)?;
-        let req = self.request_at(&base, "GET", "/capacity", Vec::new())?;
-        Ok(Call::new(req, |r, _| model::parse_capacity(r)))
+        self.get(&path, |r, _| model::parse_capacity(r))
     }
 
     /// `GET /leader`: wie er leidt, volgens de lokale agent.

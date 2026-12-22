@@ -64,27 +64,12 @@ fn serve(handle: impl Fn(api::Request, &mut TcpStream) + Send + 'static) -> Stri
     addr
 }
 
-/// Een server die de leader-API van hop draait; `/v1/tasks` geeft 404 (een
-/// oude leader), en `/tasks` antwoordt als agent.
+/// Een server die de leader-API van hop draait.
 fn leader_server() -> String {
     serve(|req, s| {
-        if req.path == "/tasks" {
-            let list = vec![task("t9", "api", 32000).to_value().unwrap()];
-            let body = types::json::to_string(&types::json::Value::Array(list)).unwrap();
-            return write_response(s, 200, "application/json", body.as_bytes());
-        }
-        let mut cl = cluster();
-        // De agents staan op dit adres zelf, zodat de terugval hier landt.
-        let me = s.local_addr().unwrap().to_string();
-        for a in &mut cl.agents {
-            a.endpoint = alloc::format!("http://{me}");
-        }
         let api = LeaderApi::new(KEY.as_bytes(), "prod");
-        let (r, effect) = api.handle(&mut cl, 0, &req);
-        let r = match effect {
-            LeaderEffect::Tasks { .. } => api::Response::error(404, "not found"),
-            _ => r,
-        };
+        let (r, effect) = api.handle(&mut cluster(), 0, &req);
+        let r = tour(r, effect);
         write_response(s, r.status, "application/json", &r.body);
     })
 }
@@ -106,19 +91,14 @@ fn host_agent_talks_to_the_leader_api() {
 }
 
 #[test]
-fn host_tasks_fall_back_to_the_agents() {
+fn host_reads_tasks_and_one_job_from_the_leader() {
     let addr = leader_server();
     let agent = Agent::new(Client::new(&addr, Some(KEY)).unwrap());
     let all = agent.tasks().unwrap();
     assert_eq!(all.len(), 2);
-    for at in &all {
-        assert_eq!(at.tasks.as_ref().unwrap()[0].id, "t9");
-    }
-    // Ook de takentabel van één job valt terug (alpha.10 kent de route niet).
+    assert!(all.iter().any(|a| a.agent == "node-2" && a.tasks.is_none()));
     let st = agent.job_status("api").unwrap();
-    assert_eq!(st.agents.len(), 2);
-    assert_eq!(st.tasks.len(), 2);
-    assert!(agent.job_status("db").unwrap().tasks.is_empty());
+    assert_eq!((st.agents.len(), st.tasks.len()), (1, 1));
 }
 
 #[test]

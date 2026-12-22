@@ -208,15 +208,8 @@ pub(crate) fn parse_job(r: &Response, name: &str) -> Result<Option<Job>> {
     Ok(parse_jobs(r)?.into_iter().find(|j| j.name == name))
 }
 
-pub(crate) fn parse_task_list(r: &Response) -> Result<Vec<Task>> {
-    items(&array(r)?, Task::from_value)
-}
-
-/// `{"tasks_by_agent": {id: [taak]}, "unreachable": [id]}`; `None` bij een 404.
-pub(crate) fn parse_tasks_by_agent(r: &Response) -> Result<Option<Vec<AgentTasks>>> {
-    if r.status == 404 {
-        return Ok(None);
-    }
+/// `{"tasks_by_agent": {id: [taak]}, "unreachable": [id]}`.
+pub(crate) fn parse_tasks_by_agent(r: &Response) -> Result<Vec<AgentTasks>> {
     let v = object(r)?;
     let o = obj(&v)?;
     let mut out = Vec::new();
@@ -239,14 +232,11 @@ pub(crate) fn parse_tasks_by_agent(r: &Response) -> Result<Option<Vec<AgentTasks
             try_push(&mut out, AgentTasks { agent, tasks: None })?;
         }
     }
-    Ok(Some(out))
+    Ok(out)
 }
 
-/// `{"agents": [...], "tasks_by_agent": {...}}` (beide mogen `null`); `None` bij een 404.
-pub(crate) fn parse_job_status(r: &Response) -> Result<Option<JobStatus>> {
-    if r.status == 404 {
-        return Ok(None);
-    }
+/// `{"agents": [...], "tasks_by_agent": {...}}` (beide mogen `null`).
+pub(crate) fn parse_job_status(r: &Response) -> Result<JobStatus> {
     let v = object(r)?;
     let o = obj(&v)?;
     let mut st = JobStatus::default();
@@ -266,36 +256,7 @@ pub(crate) fn parse_job_status(r: &Response) -> Result<Option<JobStatus>> {
             )?;
         }
     }
-    Ok(Some(st))
-}
-
-impl JobStatus {
-    /// De terugval uit alle taken ([`crate::Client::tasks`]) en agents: alleen
-    /// de taken van job `name`, en alleen de agents waar hij staat (een agent
-    /// zonder antwoord valt weg, zoals bij de leader).
-    pub fn from_tasks(name: &str, agents: Vec<AgentInfo>, all: Vec<AgentTasks>) -> Self {
-        let mut tasks = Vec::new();
-        for mut at in all {
-            let mine: Vec<Task> = at
-                .tasks
-                .take()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|t| t.job_name == name)
-                .collect();
-            if !mine.is_empty() && tasks.try_reserve(1).is_ok() {
-                tasks.push(AgentTasks {
-                    agent: at.agent,
-                    tasks: Some(mine),
-                });
-            }
-        }
-        let agents = agents
-            .into_iter()
-            .filter(|a| tasks.iter().any(|t: &AgentTasks| t.agent == a.id))
-            .collect();
-        JobStatus { agents, tasks }
-    }
+    Ok(st)
 }
 
 pub(crate) fn parse_capacity(r: &Response) -> Result<Capacity> {
@@ -316,15 +277,6 @@ pub(crate) fn parse_capacity(r: &Response) -> Result<Capacity> {
         }
     }
     Ok(c)
-}
-
-/// De capaciteit via de doorgifte van de leader; `None` als de leader die
-/// route niet kent (404 zonder "agent not found", de toets van de CLI).
-pub(crate) fn parse_capacity_via_leader(r: &Response) -> Result<Option<Capacity>> {
-    if r.status == 404 && !contains(&r.body, b"agent not found") {
-        return Ok(None);
-    }
-    parse_capacity(r).map(Some)
 }
 
 pub(crate) fn parse_leader(r: &Response) -> Result<Leader> {
@@ -351,8 +303,4 @@ pub(crate) fn parse_applied(r: &Response) -> Result<Applied> {
         policy: string(o, "policy")?,
         error: string(o, "error")?,
     })
-}
-
-fn contains(hay: &[u8], needle: &[u8]) -> bool {
-    hay.windows(needle.len()).any(|w| w == needle)
 }
